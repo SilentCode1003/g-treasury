@@ -325,6 +325,22 @@ const StatementDetailTable = React.forwardRef(function StatementDetailTable(
   },
   ref,
 ) {
+  const displayColumns = useMemo(() => {
+    const storeNumberIndex = columns.findIndex(isStoreNumberColumn)
+    const storeNameIndex = columns.findIndex(isStoreNameColumn)
+
+    if (storeNumberIndex < 0 || storeNameIndex < 0 || storeNumberIndex < storeNameIndex) {
+      return columns
+    }
+
+    const reorderedColumns = [...columns]
+    ;[reorderedColumns[storeNumberIndex], reorderedColumns[storeNameIndex]] = [
+      reorderedColumns[storeNameIndex],
+      reorderedColumns[storeNumberIndex],
+    ]
+    return reorderedColumns
+  }, [columns])
+
   const [rows, setRows] = useState(() => {
     if (Array.isArray(initialRows) && initialRows.length > 0) {
       return initialRows.map((r, i) => {
@@ -333,7 +349,6 @@ const StatementDetailTable = React.forwardRef(function StatementDetailTable(
       })
     }
 
-    // For Regional Summary format, initialize with default values
     const isRegionalSummary = columns.some(
       (col) => String(col.header || '').toUpperCase() === 'AREA',
     )
@@ -1568,7 +1583,7 @@ const StatementDetailTable = React.forwardRef(function StatementDetailTable(
         <table className="w-full table-fixed text-center border-collapse relative">
           <thead>
             <tr className="border-b border-gray-100 bg-red-600 text-white text-[9px] font-bold uppercase tracking-widest">
-              {columns.map((col, idx) => (
+              {displayColumns.map((col, idx) => (
                 <th
                   key={col.key}
                   className={`sticky top-0 z-10 bg-red-600 px-3 py-3 ${col.align === 'right' ? 'text-right' : col.align === 'center' ? 'text-center' : 'text-left'} cursor-pointer hover:bg-red-700`}
@@ -1619,7 +1634,7 @@ const StatementDetailTable = React.forwardRef(function StatementDetailTable(
                             onMouseEnter={() => handleRowMouseEnter(row.id)}
                             onMouseLeave={() => handleRowMouseLeave()}
                           >
-                            {columns.map((col, colIdx) => {
+                            {displayColumns.map((col, colIdx) => {
                               const isNumberField = isStoreNumberColumn(col)
                               const isNameField = isStoreNameColumn(col)
                               const isAreaField = String(col.header || '').toUpperCase() === 'AREA'
@@ -2210,7 +2225,7 @@ const StatementDetailTable = React.forwardRef(function StatementDetailTable(
                         onMouseEnter={() => handleRowMouseEnter(row.id)}
                         onMouseLeave={() => handleRowMouseLeave()}
                       >
-                        {columns.map((col, colIdx) => {
+                        {displayColumns.map((col, colIdx) => {
                           const isNumberField = isStoreNumberColumn(col)
                           const isNameField = isStoreNameColumn(col)
                           const isAreaField = String(col.header || '').toUpperCase() === 'AREA'
