@@ -20,6 +20,8 @@
     "db:drop": "dotenv -e .env -- npm run db:drop -w server",
     "migrate": "dotenv -e .env -- npm run db:migrate -w server",
     "migrate:undo": "dotenv -e .env -- npm run db:migrate:undo -w server",
+    "migrate:alter": "dotenv -e .env -- npm run db:migrate:prod -w server",
+    "migrate:alter:undo": "dotenv -e .env -- npm run db:migrate:undo:prod -w server",
     "seed": "dotenv -e .env -- npm run db:seed -w server",
     "migration:create": "npm run db:generate:migration -w server --",
     "seeder:create": "npm run db:generate:seeder -w server --",

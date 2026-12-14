@@ -12,6 +12,8 @@ const envSchema = z.object({
   VITE_CLIENT_PORT: z.string().min(1, 'VITE_CLIENT_PORT is required'),
   VITE_ALLOWED_ORIGIN: z.string().default('.localhost,.5lsolutions.com'),
   SERVER_HOST: z.string().min(1, 'SERVER_HOST is required'),
+  SLINK_API: z.string().url().optional(),
+  SLINK_TOKEN: z.string().optional(),
 
   //Database Configuration
   DB_HOST: z.string().min(1, 'DB_HOST is required'),

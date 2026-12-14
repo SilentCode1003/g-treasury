@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Shield,
   Package,
+  Images,
 } from 'lucide-react'
 import { getAccessibleRoutes } from '../../utils/routeProtection'
 import logo from '../../../assets/logo.png'
@@ -112,6 +113,7 @@ export default function Sidebar({
 
     return filtered
   }, [user, accessibleRoutes])
+  const showImages = !user || accessibleRoutes.includes('images')
 
   return (
     <>
@@ -293,6 +295,39 @@ export default function Sidebar({
               Statement
             </span>
           </Link>
+
+          {showImages && (
+            <Link
+              to="/images"
+              onClick={() => onNavigate?.('images')}
+              title={collapsed ? 'Images' : undefined}
+              className={`group relative flex w-full items-center gap-3.5 rounded-md px-3 py-2.5 text-xs font-semibold uppercase tracking-wider transition-all duration-200 ${
+                collapsed ? 'lg:justify-center lg:px-0' : ''
+              } ${
+                activeItem === 'images'
+                  ? 'bg-red-600/10 text-red-500'
+                  : 'text-neutral-400 hover:bg-neutral-900 hover:text-neutral-200'
+              }`}
+            >
+              <span
+                className={`absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r bg-red-600 transition-transform duration-200 ${
+                  activeItem === 'images' ? 'scale-y-100' : 'scale-y-0'
+                }`}
+              />
+              <Images
+                className={`h-4 w-4 shrink-0 transition-colors duration-200 ${
+                  activeItem === 'images'
+                    ? 'text-red-500'
+                    : 'text-neutral-500 group-hover:text-neutral-300'
+                }`}
+              />
+              <span
+                className={`whitespace-nowrap transition-[opacity,width] duration-200 ${collapsed ? 'lg:hidden' : ''}`}
+              >
+                Images
+              </span>
+            </Link>
+          )}
         </nav>
       </aside>
     </>

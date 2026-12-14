@@ -74,6 +74,7 @@ export const getAccessibleRoutes = (user) => {
         'user',
         'access',
         'statement',
+        'images',
       ]
     }
     return []
