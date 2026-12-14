@@ -1,16 +1,79 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { FileDown, Image as ImageIcon, X } from 'lucide-react'
+import { FileDown, Image as ImageIcon, Pencil, X } from 'lucide-react'
 import jsPDF from 'jspdf'
 import Layout from '../components/Layout'
+import DynamicTable from '../components/DynamicTable'
 import LoadingOverlay from '../components/LoadingOverlay'
 import { apiClient } from '../../api/axios'
 
-const formatDate = (date) =>
-  new Date(`${date}T00:00:00`).toLocaleDateString('en-PH', {
+const formatSubmissionDate = (date) => {
+  if (typeof date !== 'string' || !date) return 'Date unavailable'
+
+  const parsedDate = new Date(date.replace(' ', 'T'))
+  if (Number.isNaN(parsedDate.getTime())) return date
+
+  return parsedDate.toLocaleString('en-PH', {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
   })
+}
+
+const getDateTimestamp = (date) => {
+  if (typeof date !== 'string' || !date) return 0
+
+  const timestamp = Date.parse(date.replace(' ', 'T'))
+  return Number.isNaN(timestamp) ? 0 : timestamp
+}
+
+const getTicketStoreDetails = (ticket) => {
+  const storeNo = String(ticket.customer?.store_no || '—')
+  const storeName = ticket.customer?.store_name || 'Unknown store'
+
+  return { key: `${storeNo}:${storeName}`, storeNo, storeName }
+}
+
+const getTicketRowId = (ticket, index) => {
+  const { key } = getTicketStoreDetails(ticket)
+  return `${key}:${ticket.ticket_id || index}`
+}
+
+const getTicketCreatorNames = (ticket) => {
+  const submissions = Array.isArray(ticket.form_submissions) ? ticket.form_submissions : []
+  const creatorNames = []
+
+  submissions.forEach((submission) => {
+    const creatorName =
+      typeof submission?.create_by === 'string' ? submission.create_by.trim() : ''
+
+    if (
+      creatorName &&
+      !creatorNames.some(
+        (existingName) => existingName.toLowerCase() === creatorName.toLowerCase(),
+      )
+    ) {
+      creatorNames.push(creatorName)
+    }
+  })
+
+  return creatorNames
+}
+
+const getTicketDate = (ticket) => {
+  const submissions = Array.isArray(ticket.form_submissions) ? ticket.form_submissions : []
+  const submissionDates = submissions
+    .map((submission) => submission?.created_at)
+    .filter((date) => typeof date === 'string' && date)
+  const latestSubmissionDate = submissionDates.reduce(
+    (latestDate, date) =>
+      getDateTimestamp(date) > getDateTimestamp(latestDate) ? date : latestDate,
+    '',
+  )
+
+  return latestSubmissionDate || ticket.created_at || ''
+}
 
 const normalizeImages = (images) => {
   if (Array.isArray(images)) {
@@ -24,18 +87,26 @@ const getTicketImages = (ticket) =>
     (submission, submissionIndex) => {
       const responses = submission?.responses || {}
       const submissionKey = submission?.id || submissionIndex
+      const createdBy =
+        typeof submission?.create_by === 'string' ? submission.create_by.trim() : ''
+      const createdAt =
+        typeof submission?.created_at === 'string' ? submission.created_at : ''
 
       return [
         ...normalizeImages(responses.proo_of_work ?? responses.proof_of_work).map((src, index) => ({
           src,
           label: 'Proof of work',
           submissionKey,
+          createdBy,
+          createdAt,
           index,
         })),
         ...normalizeImages(responses.receipts).map((src, index) => ({
           src,
           label: 'Receipt',
           submissionKey,
+          createdBy,
+          createdAt,
           index,
         })),
       ]
@@ -46,16 +117,28 @@ const groupTicketsByStore = (tickets) => {
   const stores = new Map()
 
   tickets.forEach((ticket) => {
-    const storeNo = String(ticket.customer?.store_no || '—')
-    const storeName = ticket.customer?.store_name || 'Unknown store'
-    const key = `${storeNo}:${storeName}`
+    const { key, storeNo, storeName } = getTicketStoreDetails(ticket)
 
     if (!stores.has(key)) {
-      stores.set(key, { key, storeNo, storeName, ticketIds: [], images: [] })
+      stores.set(key, {
+        key,
+        storeNo,
+        storeName,
+        creatorNames: [],
+        images: [],
+      })
     }
 
     const store = stores.get(key)
-    store.ticketIds.push(ticket.ticket_id)
+    getTicketCreatorNames(ticket).forEach((creatorName) => {
+      if (
+        !store.creatorNames.some(
+          (existingName) => existingName.toLowerCase() === creatorName.toLowerCase(),
+        )
+      ) {
+        store.creatorNames.push(creatorName)
+      }
+    })
     store.images.push(
       ...getTicketImages(ticket).map((image) => ({
         ...image,
@@ -65,6 +148,27 @@ const groupTicketsByStore = (tickets) => {
   })
 
   return Array.from(stores.values())
+}
+
+const groupImagesByCreator = (images, creatorNames = []) => {
+  const groups = new Map()
+  const getGroup = (creatorName) => {
+    const name = creatorName || 'Unknown'
+    const key = name.toLocaleLowerCase()
+
+    if (!groups.has(key)) {
+      groups.set(key, { key, creatorName: name, images: [] })
+    }
+
+    return groups.get(key)
+  }
+
+  creatorNames.forEach((creatorName) => getGroup(creatorName))
+  images.forEach((image) => {
+    getGroup(image.createdBy).images.push(image)
+  })
+
+  return Array.from(groups.values())
 }
 
 const cropImageToSquare = (src, maxOutputSize) =>
@@ -157,6 +261,10 @@ const exportStoresToPdf = async (stores, fromDate, toDate) => {
       }
     }
 
+    if (store.images.length <= 3) {
+      cellSize = Math.min(cellSize, 240)
+    }
+
     const gridWidth = columns * cellSize + gap * (columns - 1)
     const gridHeight = rows * cellSize + gap * (rows - 1)
     const gridX = (pageWidth - gridWidth) / 2
@@ -193,9 +301,11 @@ export default function Images() {
   const [fromDate, setFromDate] = useState('')
   const [toDate, setToDate] = useState('')
   const [tickets, setTickets] = useState([])
+  const [selectedTicketKeys, setSelectedTicketKeys] = useState([])
   const [storeNameOverrides, setStoreNameOverrides] = useState({})
   const [editingStoreKey, setEditingStoreKey] = useState(null)
   const [storeNameDraft, setStoreNameDraft] = useState('')
+  const [viewingTicketKey, setViewingTicketKey] = useState(null)
   const [reportLoading, setReportLoading] = useState(false)
   const [pdfExportLoading, setPdfExportLoading] = useState(false)
   const [reportError, setReportError] = useState('')
@@ -250,20 +360,75 @@ export default function Images() {
       })),
     [tickets, storeNameOverrides],
   )
+  const ticketRows = useMemo(
+    () =>
+      tickets
+        .map((ticket, index) => {
+          const { key, storeNo, storeName } = getTicketStoreDetails(ticket)
+          const ticketId = ticket.ticket_id || `Ticket ${index + 1}`
+          const images = getTicketImages(ticket).map((image) => ({
+            ...image,
+            ticketId,
+          }))
+          const creatorNames = getTicketCreatorNames(ticket)
+
+          return {
+            id: getTicketRowId(ticket, index),
+            key,
+            storeNo,
+            storeName: storeNameOverrides[key] ?? storeName,
+            ticketId,
+            date: getTicketDate(ticket),
+            creatorNames,
+            createdBy: creatorNames.join(', '),
+            selected: selectedTicketKeys.includes(getTicketRowId(ticket, index)),
+            images,
+            imageCount: images.length,
+          }
+        }),
+    [tickets, storeNameOverrides, selectedTicketKeys],
+  )
+  const selectedTickets = useMemo(
+    () => ticketRows.filter((ticket) => selectedTicketKeys.includes(ticket.id)),
+    [ticketRows, selectedTicketKeys],
+  )
+  const selectedPdfStores = useMemo(() => {
+    const stores = new Map()
+
+    selectedTickets.forEach((ticket) => {
+      if (!stores.has(ticket.key)) {
+        stores.set(ticket.key, {
+          key: ticket.key,
+          storeNo: ticket.storeNo,
+          storeName: ticket.storeName,
+          images: [],
+        })
+      }
+
+      stores.get(ticket.key).images.push(...ticket.images)
+    })
+
+    return Array.from(stores.values())
+  }, [selectedTickets])
+  const allTicketsSelected =
+    ticketRows.length > 0 && selectedTickets.length === ticketRows.length
+  const viewingTicket = ticketRows.find((ticket) => ticket.id === viewingTicketKey)
   const imageCount = storeGroups.reduce((count, store) => count + store.images.length, 0)
 
   useEffect(() => {
-    if (!selectedImage) return undefined
-
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
-        setSelectedImage(null)
+        if (selectedImage) {
+          setSelectedImage(null)
+        } else if (viewingTicketKey) {
+          setViewingTicketKey(null)
+        }
       }
     }
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [selectedImage])
+  }, [selectedImage, viewingTicketKey])
 
   useEffect(() => {
     const handlePointerDown = (event) => {
@@ -315,6 +480,9 @@ export default function Images() {
     setStoreNameOverrides({})
     setEditingStoreKey(null)
     setStoreNameDraft('')
+    setSelectedTicketKeys([])
+    setViewingTicketKey(null)
+    setSelectedImage(null)
 
     try {
       const reports = await Promise.all(
@@ -370,9 +538,12 @@ export default function Images() {
         })
       })
 
-      setTickets(Array.from(ticketsById.values()))
+      const reportResults = Array.from(ticketsById.values())
+      setTickets(reportResults)
+      setSelectedTicketKeys([])
     } catch (error) {
       setTickets([])
+      setSelectedTicketKeys([])
       setReportError(error.response?.data?.message || 'Unable to load report images.')
     } finally {
       setReportLoading(false)
@@ -383,7 +554,7 @@ export default function Images() {
     setPdfExportError('')
     setPdfExportLoading(true)
     try {
-      await exportStoresToPdf(storeGroups, fromDate, toDate)
+      await exportStoresToPdf(selectedPdfStores, fromDate, toDate)
     } catch (error) {
       console.error('Report images PDF export failed:', error)
       setPdfExportError('Unable to export the report images to PDF.')
@@ -391,6 +562,160 @@ export default function Images() {
       setPdfExportLoading(false)
     }
   }
+
+  const ticketColumns = [
+    {
+      header: 'Select',
+      key: 'selected',
+      align: 'center',
+      noWrap: true,
+      renderHeader: () => (
+        <label className="flex cursor-pointer items-center justify-center gap-2">
+          <input
+            type="checkbox"
+            checked={allTicketsSelected}
+            onChange={() =>
+              setSelectedTicketKeys(
+                allTicketsSelected ? [] : ticketRows.map((ticket) => ticket.id),
+              )
+            }
+            disabled={reportLoading || pdfExportLoading}
+            aria-label="Select all tickets for PDF export"
+            className="h-4 w-4 rounded border-gray-300 accent-black focus:ring-white"
+          />
+        </label>
+      ),
+      render: (store) => (
+        <input
+          type="checkbox"
+          checked={store.selected}
+          disabled={reportLoading || pdfExportLoading}
+          aria-label={`Include ticket ${store.ticketId} in PDF export`}
+          onClick={(event) => event.stopPropagation()}
+          onChange={(event) => {
+            const isSelected = event.target.checked
+            setSelectedTicketKeys((currentKeys) => {
+              if (!isSelected) {
+                return currentKeys.filter((key) => key !== store.id)
+              }
+
+              return currentKeys.includes(store.id) ? currentKeys : [...currentKeys, store.id]
+            })
+          }}
+          className="h-4 w-4 rounded border-gray-300 text-red-600 focus:ring-red-600"
+        />
+      ),
+    },
+    {
+      header: 'Store No',
+      key: 'storeNo',
+      align: 'center',
+      noWrap: true,
+    },
+    {
+      header: 'Store Name',
+      key: 'storeName',
+      minWidth: '16rem',
+      render: (store) =>
+        editingStoreKey === store.id ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              autoFocus
+              value={storeNameDraft}
+              onChange={(event) => setStoreNameDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  handleStoreNameSave(store)
+                } else if (event.key === 'Escape') {
+                  handleStoreNameCancel()
+                }
+              }}
+              aria-label={`Store name for ${store.storeNo}`}
+              className="h-9 min-w-48 rounded border border-gray-300 px-3 text-sm text-black outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
+            />
+            <button
+              type="button"
+              onClick={() => handleStoreNameSave(store)}
+              disabled={!storeNameDraft.trim()}
+              className="h-9 rounded bg-red-600 px-3 text-xs font-bold uppercase tracking-wider text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={handleStoreNameCancel}
+              className="h-9 rounded border border-gray-300 px-3 text-xs font-bold uppercase tracking-wider text-gray-700 hover:bg-gray-50"
+            >
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-black">{store.storeName}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingStoreKey(store.id)
+                setStoreNameDraft(store.storeName)
+              }}
+              aria-label={`Edit store name ${store.storeName}`}
+              title="Edit store name"
+              className="inline-flex h-6 w-6 items-center justify-center rounded text-gray-400 opacity-0 transition-opacity hover:bg-gray-100 hover:text-gray-700 group-hover/row:opacity-100 focus:opacity-100 focus:outline-none focus:ring-2 focus:ring-red-600 [@media(hover:none)]:opacity-100"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ),
+    },
+    {
+      header: 'Date',
+      key: 'date',
+      noWrap: true,
+      render: (store) => (
+        <span className="text-sm text-gray-700">{formatSubmissionDate(store.date)}</span>
+      ),
+    },
+    {
+      header: 'Created By',
+      key: 'createdBy',
+      minWidth: '14rem',
+      render: (store) => (
+        <span className="text-sm text-gray-700">{store.createdBy || '—'}</span>
+      ),
+    },
+    {
+      header: 'Images',
+      key: 'imageCount',
+      align: 'center',
+      noWrap: true,
+      render: (store) =>
+        store.imageCount === 0 ? (
+          <span className="font-semibold text-gray-500">No images</span>
+        ) : (
+          <span className="font-bold text-red-600">
+            {store.imageCount} {store.imageCount === 1 ? 'image' : 'images'}
+          </span>
+        ),
+    },
+    {
+      header: 'Actions',
+      key: 'actions',
+      align: 'center',
+      noWrap: true,
+      render: (store) => (
+        <button
+          type="button"
+          onClick={() => setViewingTicketKey(store.id)}
+          disabled={store.imageCount === 0}
+          className="rounded bg-black px-4 py-2 text-xs font-bold uppercase tracking-wider text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          View
+        </button>
+      ),
+    },
+  ]
 
   return (
     <Layout
@@ -529,9 +854,12 @@ export default function Images() {
                       setFromDate('')
                       setToDate('')
                       setTickets([])
+                      setSelectedTicketKeys([])
                       setStoreNameOverrides({})
                       setEditingStoreKey(null)
                       setStoreNameDraft('')
+                      setViewingTicketKey(null)
+                      setSelectedImage(null)
                       setReportError('')
                       setHasSearched(false)
                     }}
@@ -595,7 +923,7 @@ export default function Images() {
             <button
               type="button"
               onClick={handleExportPdf}
-              disabled={storeGroups.length === 0 || reportLoading || pdfExportLoading}
+              disabled={selectedTickets.length === 0 || reportLoading || pdfExportLoading}
               className="inline-flex h-10 items-center justify-center gap-2 rounded bg-black px-4 text-xs font-bold uppercase tracking-wider text-white transition-colors hover:bg-neutral-800 focus:outline-none focus:ring-2 focus:ring-red-600 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <FileDown className="h-4 w-4" />
@@ -629,114 +957,16 @@ export default function Images() {
             </p>
           </div>
         ) : tickets.length > 0 ? (
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
-            {storeGroups.map((store) => (
-              <article
-                key={store.key}
-                className="shrink-0 overflow-hidden rounded border border-gray-200 bg-white shadow-sm"
-              >
-                <div className="flex flex-col gap-1 border-b border-gray-100 p-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    {editingStoreKey === store.key ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <input
-                          type="text"
-                          autoFocus
-                          value={storeNameDraft}
-                          onChange={(event) => setStoreNameDraft(event.target.value)}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Enter') {
-                              event.preventDefault()
-                              handleStoreNameSave(store)
-                            } else if (event.key === 'Escape') {
-                              handleStoreNameCancel()
-                            }
-                          }}
-                          aria-label={`Store name for ${store.storeNo}`}
-                          className="h-9 min-w-48 rounded border border-gray-300 px-3 text-sm text-black outline-none focus:border-red-600 focus:ring-1 focus:ring-red-600"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handleStoreNameSave(store)}
-                          disabled={!storeNameDraft.trim()}
-                          className="h-9 rounded bg-red-600 px-3 text-xs font-bold uppercase tracking-wider text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          Save
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleStoreNameCancel}
-                          className="h-9 rounded border border-gray-300 px-3 text-xs font-bold uppercase tracking-wider text-gray-700 hover:bg-gray-50"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-sm font-bold text-black">{store.storeName}</h3>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingStoreKey(store.key)
-                            setStoreNameDraft(store.storeName)
-                          }}
-                          aria-label={`Edit store name ${store.storeName}`}
-                          className="rounded bg-red-600 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-white hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-600 focus:ring-offset-1"
-                        >
-                          Edit name
-                        </button>
-                      </div>
-                    )}
-                    <p className="mt-1 text-xs text-gray-500">
-                      Store No: {store.storeNo}
-                      <span className="px-1 text-gray-300">/</span>
-                      {store.ticketIds.length} tickets
-                    </p>
-                  </div>
-                </div>
-                {store.images.length > 0 ? (
-                  <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 xl:grid-cols-3">
-                    {store.images.map((image, index) => (
-                      <figure
-                        key={`${image.ticketId}-${image.submissionKey}-${image.label}-${image.index}-${index}`}
-                        className="overflow-hidden rounded border border-gray-200 bg-gray-50"
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSelectedImage({
-                              ...image,
-                              storeName: store.storeName,
-                              storeNo: store.storeNo,
-                            })
-                          }
-                          aria-label={`View ${image.label} for ${store.storeName}`}
-                          className="group relative block w-full cursor-zoom-in focus:outline-none focus:ring-2 focus:ring-inset focus:ring-red-600"
-                        >
-                          <img
-                            src={image.src}
-                            alt={`${image.label} for ${store.storeName}`}
-                            loading="lazy"
-                            className="h-64 w-full bg-gray-50 object-contain sm:h-72"
-                          />
-                          <span className="absolute inset-0 flex items-center justify-center bg-black/0 text-xs font-bold uppercase tracking-wider text-white opacity-0 transition group-hover:bg-black/35 group-hover:opacity-100 group-focus-visible:bg-black/35 group-focus-visible:opacity-100">
-                            Click to view
-                          </span>
-                        </button>
-                        <figcaption className="border-t border-gray-200 bg-white px-3 py-2 text-xs font-semibold text-gray-700">
-                          {image.label}
-                          <span className="ml-2 font-normal text-gray-500">{image.ticketId}</span>
-                        </figcaption>
-                      </figure>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="p-4 text-sm text-gray-500">
-                    No proof-of-work images or receipts were submitted for this store.
-                  </p>
-                )}
-              </article>
-            ))}
+          <div className="flex min-h-0 flex-1 flex-col gap-3">
+            <DynamicTable
+              data={ticketRows}
+              searchFields={['storeNo', 'storeName', 'ticketId', 'createdBy']}
+              columns={ticketColumns}
+              sortBy="date"
+              registryLabel="Store Image Gallery"
+              footerLabel="Ticket report results"
+              footerMeta={`${selectedTickets.length} tickets selected for PDF`}
+            />
           </div>
         ) : (
           <div className="rounded border border-gray-200 bg-white px-5 py-12 text-center shadow-sm">
@@ -746,9 +976,95 @@ export default function Images() {
           </div>
         )}
       </div>
+      {viewingTicket && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-4"
+          onClick={() => setViewingTicketKey(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Images for ticket ${viewingTicket.ticketId}`}
+            className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded bg-white shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-4 border-b border-gray-200 p-4">
+              <div>
+                <h2 className="text-base font-bold text-black">{viewingTicket.storeName}</h2>
+                <p className="mt-1 text-xs text-gray-500">
+                  Store No: {viewingTicket.storeNo} · Ticket: {viewingTicket.ticketId} ·{' '}
+                  {viewingTicket.images.length}{' '}
+                  {viewingTicket.images.length === 1 ? 'image' : 'images'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingTicketKey(null)}
+                aria-label="Close store images"
+                className="rounded p-2 text-gray-600 transition hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-red-600"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="min-h-0 space-y-6 overflow-y-auto p-4">
+              {groupImagesByCreator(
+                viewingTicket.images,
+                viewingTicket.creatorNames,
+              ).map((group) => (
+                <section key={group.key}>
+                  <h3 className="mb-3 border-b border-gray-200 pb-2 text-sm font-bold text-black">
+                    {group.creatorName}
+                  </h3>
+                  {group.images.length > 0 ? (
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                      {group.images.map((image, index) => (
+                        <figure
+                          key={`${image.ticketId}-${image.submissionKey}-${image.label}-${image.index}-${index}`}
+                          className="overflow-hidden rounded border border-gray-200 bg-gray-50"
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedImage({
+                                ...image,
+                                storeName: viewingTicket.storeName,
+                                storeNo: viewingTicket.storeNo,
+                              })
+                            }
+                            aria-label={`View ${image.label} for ticket ${viewingTicket.ticketId}`}
+                            className="group relative block w-full cursor-zoom-in focus:outline-none focus:ring-2 focus:ring-inset focus:ring-red-600"
+                          >
+                            <img
+                              src={image.src}
+                              alt={`${image.label} for ticket ${viewingTicket.ticketId}`}
+                              loading="lazy"
+                              className="h-64 w-full bg-gray-50 object-contain sm:h-72"
+                            />
+                            <span className="absolute inset-0 flex items-center justify-center bg-black/0 text-xs font-bold uppercase tracking-wider text-white opacity-0 transition group-hover:bg-black/35 group-hover:opacity-100 group-focus-visible:bg-black/35 group-focus-visible:opacity-100">
+                              Click to view
+                            </span>
+                          </button>
+                          <figcaption className="border-t border-gray-200 bg-white px-3 py-2 text-xs font-semibold text-gray-700">
+                            <div>{image.label}</div>
+                            <div className="mt-1 font-normal text-gray-600">
+                              Date: {formatSubmissionDate(image.createdAt)}
+                            </div>
+                          </figcaption>
+                        </figure>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-sm text-gray-500">No images for this creator.</p>
+                  )}
+                </section>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
       {selectedImage && (
         <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-4"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/90 p-4"
           onClick={() => setSelectedImage(null)}
         >
           <div
@@ -764,6 +1080,9 @@ export default function Images() {
                 <p className="mt-1 text-xs text-gray-300">
                   Store No: {selectedImage.storeNo} · {selectedImage.label} ·{' '}
                   {selectedImage.ticketId}
+                </p>
+                <p className="mt-1 text-xs text-gray-300">
+                  Date: {formatSubmissionDate(selectedImage.createdAt)}
                 </p>
               </div>
               <button

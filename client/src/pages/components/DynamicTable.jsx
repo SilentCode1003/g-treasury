@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useRef } from 'react'
 
 /**
  * Column config:
@@ -12,6 +12,8 @@ import React, { useState, useMemo } from 'react'
  *   minWidth: '18rem',                        // NEW - optional min column width (good for Title)
  *   lines: 2,                                 // NEW - used when overflow === 'clamp'
  *   render: (row) => <JSX />,                 // optional custom renderer (bypasses overflow handling)
+ *   renderHeader: () => <JSX />,              // optional custom header renderer
+ *   rowCheckbox: true,                        // enable row-click toggling for a checkbox column
  * }
  */
 
@@ -43,6 +45,7 @@ export default function DynamicTable({
   onRowHover = null,
   onRowLeave = null,
   wrapCells = true, // true: long text expands the row height instead of showing "..."
+  sortBy = 'id',
 }) {
   // Short, fixed-format columns (dates, totals, ids) should never wrap onto a second line.
   // Set `noWrap: true/false` on a column to override this guess.
@@ -53,6 +56,10 @@ export default function DynamicTable({
   const [localSearchQuery, setLocalSearchQuery] = useState('')
   const [selectedColumnKey, setSelectedColumnKey] = useState('All')
   const [selectedColumnValue, setSelectedColumnValue] = useState('All')
+  const rowCheckboxClickRef = useRef(false)
+  const hasRowCheckboxColumn = columns.some(
+    (col) => col.rowCheckbox || ['checkbox', 'select', 'selected'].includes(col.key),
+  )
 
   // 1. Dynamic Extraction: Pull out unique values for the selected column
   const uniqueColumnValues = useMemo(() => {
@@ -148,6 +155,27 @@ export default function DynamicTable({
       return bs.localeCompare(as)
     }
 
+    const compareBySortFieldDesc = (a, b) => {
+      if (sortBy === 'id') return compareByIdDesc(a, b)
+
+      const aValue = a?.[sortBy]
+      const bValue = b?.[sortBy]
+
+      if (sortBy.toLowerCase().includes('date')) {
+        const parseDate = (value) => {
+          if (typeof value !== 'string' || !value) return 0
+          const timestamp = Date.parse(value.replace(' ', 'T'))
+          return Number.isNaN(timestamp) ? 0 : timestamp
+        }
+
+        return parseDate(bValue) - parseDate(aValue)
+      }
+
+      return String(bValue ?? '').localeCompare(String(aValue ?? ''), undefined, {
+        numeric: true,
+      })
+    }
+
     const results = data.filter((item) => {
       // Step A: Handle Local Text Field Queries
       const activeSearchFields =
@@ -170,9 +198,44 @@ export default function DynamicTable({
       return matchesSearch && matchesColumnFilter
     })
 
-    // Always present data sorted by `id` in descending order
-    return results.slice().sort(compareByIdDesc)
-  }, [data, localSearchQuery, selectedColumnKey, selectedColumnValue, searchFields, columns])
+    return results.slice().sort(compareBySortFieldDesc)
+  }, [data, localSearchQuery, selectedColumnKey, selectedColumnValue, searchFields, columns, sortBy])
+
+  const handleTableRowClick = (event, row) => {
+    if (rowCheckboxClickRef.current) return
+
+    const target = event.target
+    if (!(target instanceof Element)) {
+      if (onRowClick) onRowClick(row)
+      return
+    }
+
+    if (target.closest('label')) return
+
+    if (target.closest('input[type="checkbox"]')) {
+      if (onRowClick) onRowClick(row)
+      return
+    }
+
+    const interactiveTarget = target.closest(
+      'button, a, input, select, textarea, summary, [role="button"], [role="link"], [role="checkbox"], [role="switch"], [contenteditable="true"]',
+    )
+
+    if (!interactiveTarget) {
+      const checkbox = event.currentTarget.querySelector('input[type="checkbox"]:not(:disabled)')
+
+      if (checkbox) {
+        rowCheckboxClickRef.current = true
+        try {
+          checkbox.click()
+        } finally {
+          rowCheckboxClickRef.current = false
+        }
+      }
+    }
+
+    if (onRowClick) onRowClick(row)
+  }
 
   return (
     <div className="h-auto lg:flex-1 lg:min-h-0 flex flex-col rounded border border-gray-200 bg-white shadow-sm">
@@ -252,7 +315,7 @@ export default function DynamicTable({
                         : {}
                   }
                 >
-                  {col.header}
+                  {col.renderHeader ? col.renderHeader() : col.header}
                 </th>
               ))}
             </tr>
@@ -262,16 +325,16 @@ export default function DynamicTable({
               filteredData.map((row, rowIdx) => (
                 <tr
                   key={row.id || rowIdx}
-                  onClick={() => onRowClick && onRowClick(row)}
+                  onClick={(event) => handleTableRowClick(event, row)}
                   onMouseEnter={() => {
                     onRowHover && onRowHover(row.id)
                   }}
                   onMouseLeave={() => {
                     onRowLeave && onRowLeave()
                   }}
-                  className={`${
-                    onRowClick ? 'cursor-pointer hover:bg-gray-50' : ''
-                  } transition-colors ${
+                  className={`group/row ${
+                    onRowClick || hasRowCheckboxColumn ? 'cursor-pointer hover:bg-gray-50' : ''
+                  } transition-colors has-[:checked]:bg-red-100 has-[:checked]:hover:bg-red-200 ${
                     selectedRowId && row.id === selectedRowId ? 'bg-red-50' : ''
                   }`}
                 >
