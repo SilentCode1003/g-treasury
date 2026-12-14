@@ -17,6 +17,8 @@
     "db:migrate:undo": "npx sequelize-cli db:migrate:undo && npm run db:generate:models",
     "db:migrate:prod": "npx sequelize-cli db:migrate --migrations-path src/database/migrations/alter && npm run db:generate:models",
     "db:migrate:undo:prod": "npx sequelize-cli db:migrate:undo --migrations-path src/database/migrations/alter && npm run db:generate:models",
+    "migrate:alter": "npm run db:migrate:prod",
+    "migrate:alter:undo": "npm run db:migrate:undo:prod",
     "db:seed": "npx sequelize-cli db:seed:all",
     "db:seed:undo": "npx sequelize-cli db:seed:undo:all",
     "db:generate:migration": "npx sequelize-cli migration:generate --migrations-path src/database/migrations --name",
