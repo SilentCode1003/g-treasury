@@ -229,9 +229,7 @@ const exportStoresToPdf = async (stores, fromDate, toDate) => {
   const pageWidth = doc.internal.pageSize.getWidth()
   const pageHeight = doc.internal.pageSize.getHeight()
   const margin = 28
-  const contentTop = 54
   const contentWidth = pageWidth - margin * 2
-  const contentHeight = pageHeight - contentTop - margin
   const gap = 8
 
   for (const [storeIndex, store] of stores.entries()) {
@@ -240,10 +238,19 @@ const exportStoresToPdf = async (stores, fromDate, toDate) => {
     }
 
     doc.setFont('helvetica')
-    doc.setFontSize(36)
-    doc.text(`${store.storeNo} ${store.storeName}`, pageWidth / 2, 34, {
+    const titleFontSize = 36
+    const titleLineHeight = titleFontSize * 1.2
+    const title = `${store.storeNo} ${store.storeName}`
+    doc.setFontSize(titleFontSize)
+    const titleLines = doc.splitTextToSize(title, contentWidth)
+    const titleY = margin + titleFontSize * 0.65
+    const contentTop =
+      titleY + (titleLines.length - 1) * titleLineHeight + titleFontSize * 0.45 + gap
+    const contentHeight = pageHeight - contentTop - margin
+
+    doc.text(titleLines, pageWidth / 2, titleY, {
       align: 'center',
-      maxWidth: contentWidth,
+      lineHeightFactor: 1.2,
     })
 
     if (store.images.length === 0) {
@@ -415,27 +422,22 @@ export default function Images() {
     [ticketRows, selectedTicketKeySet],
   )
   const selectedPdfStores = useMemo(() => {
-    const stores = new Map()
+    return selectedTickets
+      .map((ticket) => {
+        const selectedImageIds = selectedImageIdsByTicket[ticket.id]
+        const images = selectedImageIds
+          ? ticket.images.filter((image) => selectedImageIds.includes(image.selectionId))
+          : ticket.images
 
-    selectedTickets.forEach((ticket) => {
-      const selectedImageIds = selectedImageIdsByTicket[ticket.id]
-      const images = selectedImageIds
-        ? ticket.images.filter((image) => selectedImageIds.includes(image.selectionId))
-        : ticket.images
-
-      if (!stores.has(ticket.key)) {
-        stores.set(ticket.key, {
-          key: ticket.key,
+        return {
+          key: ticket.id,
           storeNo: ticket.storeNo,
           storeName: ticket.storeName,
-          images: [],
-        })
-      }
-
-      stores.get(ticket.key).images.push(...images)
-    })
-
-    return Array.from(stores.values()).filter((store) => store.images.length > 0)
+          ticketId: ticket.ticketId,
+          images,
+        }
+      })
+      .filter((ticket) => ticket.images.length > 0)
   }, [selectedTickets, selectedImageIdsByTicket])
   const selectedPdfImageCount = selectedPdfStores.reduce(
     (count, store) => count + store.images.length,
@@ -1257,7 +1259,7 @@ export default function Images() {
                                   })
                                 }
                                 aria-label={`View ${image.label} for ticket ${viewingTicket.ticketId}`}
-                                className="pointer-events-none absolute right-1/50 top-1/6 z-20 -translate-y-1/2 cursor-pointer rounded-lg bg-transparent p-2.5 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 hover:bg-transparent focus-visible:pointer-events-auto focus-visible:opacity-100   focus:ring-offset-2"
+                                className="pointer-events-none absolute right-1/50 top-1/6 z-20 -translate-y-1/2 cursor-pointer rounded-lg bg-white p-1.5 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 hover:bg-white focus-visible:pointer-events-auto focus-visible:opacity-100 focus:ring-offset-2"
                               >
                                 <Eye className="h-5 w-5 text-blue-600" aria-hidden="true" />
                               </button>
