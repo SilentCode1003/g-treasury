@@ -47,14 +47,11 @@ const getTicketCreatorNames = (ticket) => {
   const creatorNames = []
 
   submissions.forEach((submission) => {
-    const creatorName =
-      typeof submission?.create_by === 'string' ? submission.create_by.trim() : ''
+    const creatorName = typeof submission?.create_by === 'string' ? submission.create_by.trim() : ''
 
     if (
       creatorName &&
-      !creatorNames.some(
-        (existingName) => existingName.toLowerCase() === creatorName.toLowerCase(),
-      )
+      !creatorNames.some((existingName) => existingName.toLowerCase() === creatorName.toLowerCase())
     ) {
       creatorNames.push(creatorName)
     }
@@ -89,10 +86,8 @@ const getTicketImages = (ticket) =>
     (submission, submissionIndex) => {
       const responses = submission?.responses || {}
       const submissionKey = submission?.id || submissionIndex
-      const createdBy =
-        typeof submission?.create_by === 'string' ? submission.create_by.trim() : ''
-      const createdAt =
-        typeof submission?.created_at === 'string' ? submission.created_at : ''
+      const createdBy = typeof submission?.create_by === 'string' ? submission.create_by.trim() : ''
+      const createdAt = typeof submission?.created_at === 'string' ? submission.created_at : ''
 
       return [
         ...normalizeImages(responses.proo_of_work ?? responses.proof_of_work).map((src, index) => ({
@@ -128,9 +123,7 @@ const mergeReportTickets = (ticketsById, formId, reportTickets, ticketIndexOffse
     const existingSubmissions = Array.isArray(existingTicket.form_submissions)
       ? existingTicket.form_submissions
       : []
-    const ticketSubmissions = Array.isArray(ticket.form_submissions)
-      ? ticket.form_submissions
-      : []
+    const ticketSubmissions = Array.isArray(ticket.form_submissions) ? ticket.form_submissions : []
     const submissionsById = new Map()
     const submissions = [...existingSubmissions, ...ticketSubmissions]
     submissions.forEach((submission, submissionIndex) => {
@@ -226,7 +219,7 @@ const exportStoresToPdf = async (stores, fromDate, toDate) => {
       doc.addPage('a4', 'landscape')
     }
 
-    doc.setFont('helvetica', 'bold')
+    doc.setFont('helvetica')
     doc.setFontSize(36)
     doc.text(`${store.storeNo} ${store.storeName}`, pageWidth / 2, 34, {
       align: 'center',
@@ -365,31 +358,30 @@ export default function Images() {
   const invalidRange = fromDate && toDate && fromDate > toDate
   const ticketRows = useMemo(
     () =>
-      tickets
-        .map((ticket, index) => {
-          const { key, storeNo, storeName } = getTicketStoreDetails(ticket)
-          const ticketId = ticket.ticket_id || `Ticket ${index + 1}`
-          const id = getTicketRowId(ticket, index)
-          const images = getTicketImages(ticket).map((image, imageIndex) => ({
-            ...image,
-            ticketId,
-            selectionId: `${id}:${image.submissionKey}:${image.label}:${image.index}:${imageIndex}`,
-          }))
-          const creatorNames = getTicketCreatorNames(ticket)
+      tickets.map((ticket, index) => {
+        const { key, storeNo, storeName } = getTicketStoreDetails(ticket)
+        const ticketId = ticket.ticket_id || `Ticket ${index + 1}`
+        const id = getTicketRowId(ticket, index)
+        const images = getTicketImages(ticket).map((image, imageIndex) => ({
+          ...image,
+          ticketId,
+          selectionId: `${id}:${image.submissionKey}:${image.label}:${image.index}:${imageIndex}`,
+        }))
+        const creatorNames = getTicketCreatorNames(ticket)
 
-          return {
-            id,
-            key,
-            storeNo,
-            storeName: storeNameOverrides[key] ?? storeName,
-            ticketId,
-            date: getTicketDate(ticket),
-            creatorNames,
-            createdBy: creatorNames.join(', '),
-            images,
-            imageCount: images.length,
-          }
-        }),
+        return {
+          id,
+          key,
+          storeNo,
+          storeName: storeNameOverrides[key] ?? storeName,
+          ticketId,
+          date: getTicketDate(ticket),
+          creatorNames,
+          createdBy: creatorNames.join(', '),
+          images,
+          imageCount: images.length,
+        }
+      }),
     [tickets, storeNameOverrides],
   )
   const imageCount = useMemo(
@@ -428,12 +420,11 @@ export default function Images() {
     (count, store) => count + store.images.length,
     0,
   )
-  const allTicketsSelected =
-    ticketRows.length > 0 && selectedTickets.length === ticketRows.length
+  const allTicketsSelected = ticketRows.length > 0 && selectedTickets.length === ticketRows.length
   const viewingTicket = ticketRows.find((ticket) => ticket.id === viewingTicketKey)
   const selectedViewingImageIds = viewingTicket
-    ? selectedImageIdsByTicket[viewingTicket.id] ??
-      viewingTicket.images.map((image) => image.selectionId)
+    ? (selectedImageIdsByTicket[viewingTicket.id] ??
+      viewingTicket.images.map((image) => image.selectionId))
     : []
   useEffect(() => {
     const handleKeyDown = (event) => {
@@ -602,8 +593,7 @@ export default function Images() {
       } else if (failedFormIds.length > 0) {
         const failedFormNames = failedFormIds.map(
           (formId) =>
-            reportForms.find((form) => String(form.id) === String(formId))?.name ||
-            String(formId),
+            reportForms.find((form) => String(form.id) === String(formId))?.name || String(formId),
         )
         const failureSummary =
           failedFormNames.length <= 3
@@ -683,9 +673,7 @@ export default function Images() {
             type="checkbox"
             checked={allTicketsSelected}
             onChange={() => {
-              setSelectedTicketKeys(
-                allTicketsSelected ? [] : ticketRows.map((ticket) => ticket.id),
-              )
+              setSelectedTicketKeys(allTicketsSelected ? [] : ticketRows.map((ticket) => ticket.id))
               setSelectedImageIdsByTicket({})
             }}
             disabled={reportLoading || pdfExportLoading}
@@ -783,9 +771,7 @@ export default function Images() {
       header: 'Created By',
       key: 'createdBy',
       minWidth: '14rem',
-      render: (store) => (
-        <span className="text-sm text-gray-700">{store.createdBy || '—'}</span>
-      ),
+      render: (store) => <span className="text-sm text-gray-700">{store.createdBy || '—'}</span>,
     },
     {
       header: 'Images',
@@ -863,7 +849,10 @@ export default function Images() {
                 <span className="shrink-0 text-xs font-semibold uppercase tracking-wider text-gray-500">
                   Report forms
                 </span>
-                <details ref={reportFormsDropdownRef} className="group relative min-w-0 flex-1 2xl:flex-none">
+                <details
+                  ref={reportFormsDropdownRef}
+                  className="group relative min-w-0 flex-1 2xl:flex-none"
+                >
                   <summary
                     className="flex h-10 w-full min-w-0 cursor-pointer list-none items-center justify-between gap-3 rounded border border-gray-200 bg-white px-3 text-sm text-black outline-none transition focus:border-red-600 focus:ring-1 focus:ring-red-600 2xl:min-w-48 [&::-webkit-details-marker]:hidden"
                     aria-label="Choose report forms"
@@ -1069,7 +1058,8 @@ export default function Images() {
           <div className="flex min-h-0 flex-1 flex-col gap-3">
             {reportCancelled && (
               <p className="rounded border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-                Loading cancelled. Showing the {tickets.length.toLocaleString()} tickets fetched so far.
+                Loading cancelled. Showing the {tickets.length.toLocaleString()} tickets fetched so
+                far.
               </p>
             )}
             {reportError && (
@@ -1178,89 +1168,88 @@ export default function Images() {
               </div>
             </div>
             <div className="min-h-0 space-y-6 overflow-y-auto p-4">
-              {groupImagesByCreator(
-                viewingTicket.images,
-                viewingTicket.creatorNames,
-              ).map((group) => (
-                <section key={group.key}>
-                  <h3 className="mb-3 border-b border-gray-200 pb-2 text-sm font-bold text-black">
-                    {group.creatorName}
-                  </h3>
-                  {group.images.length > 0 ? (
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                      {group.images.map((image, index) => (
-                        <figure
-                          key={`${image.ticketId}-${image.submissionKey}-${image.label}-${image.index}-${index}`}
-                          className={`relative overflow-hidden rounded border-4 transition-colors ${
-                            selectedViewingImageIds.includes(image.selectionId)
-                              ? 'border-emerald-600 bg-emerald-50 ring-2 ring-emerald-500'
-                              : 'border-gray-200 bg-gray-50'
-                          } has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-emerald-600`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={selectedViewingImageIds.includes(image.selectionId)}
-                            disabled={reportLoading || pdfExportLoading}
-                            aria-label={`Include ${image.label} image ${image.index + 1} in PDF export`}
-                            onChange={(event) => {
-                              const isSelected = event.target.checked
-                              const allImageIds = viewingTicket.images.map(
-                                (ticketImage) => ticketImage.selectionId,
-                              )
+              {groupImagesByCreator(viewingTicket.images, viewingTicket.creatorNames).map(
+                (group) => (
+                  <section key={group.key}>
+                    <h3 className="mb-3 border-b border-gray-200 pb-2 text-sm font-bold text-black">
+                      {group.creatorName}
+                    </h3>
+                    {group.images.length > 0 ? (
+                      <div className="grid grid-cols-6 gap-2">
+                        {group.images.map((image, index) => (
+                          <figure
+                            key={`${image.ticketId}-${image.submissionKey}-${image.label}-${image.index}-${index}`}
+                            className={`relative min-w-0 overflow-hidden rounded border-4 transition-colors ${
+                              selectedViewingImageIds.includes(image.selectionId)
+                                ? 'border-emerald-600 bg-emerald-50 ring-2 ring-emerald-500'
+                                : 'border-gray-200 bg-gray-50'
+                            } has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-emerald-600`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selectedViewingImageIds.includes(image.selectionId)}
+                              disabled={reportLoading || pdfExportLoading}
+                              aria-label={`Include ${image.label} image ${image.index + 1} in PDF export`}
+                              onChange={(event) => {
+                                const isSelected = event.target.checked
+                                const allImageIds = viewingTicket.images.map(
+                                  (ticketImage) => ticketImage.selectionId,
+                                )
 
-                              setSelectedImageIdsByTicket((currentSelections) => {
-                                const currentImageIds =
-                                  currentSelections[viewingTicket.id] ?? allImageIds
-                                const nextImageIds = isSelected
-                                  ? [...new Set([...currentImageIds, image.selectionId])]
-                                  : currentImageIds.filter(
-                                      (imageId) => imageId !== image.selectionId,
-                                    )
+                                setSelectedImageIdsByTicket((currentSelections) => {
+                                  const currentImageIds =
+                                    currentSelections[viewingTicket.id] ?? allImageIds
+                                  const nextImageIds = isSelected
+                                    ? [...new Set([...currentImageIds, image.selectionId])]
+                                    : currentImageIds.filter(
+                                        (imageId) => imageId !== image.selectionId,
+                                      )
 
-                                return {
-                                  ...currentSelections,
-                                  [viewingTicket.id]: nextImageIds,
-                                }
-                              })
-                            }}
-                            className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
-                          />
-                          <div className="relative">
-                            <img
-                              src={image.src}
-                              alt={`${image.label} for ticket ${viewingTicket.ticketId}`}
-                              loading="lazy"
-                              className="h-64 w-full bg-gray-50 object-contain sm:h-72"
-                            />
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setSelectedImage({
-                                  ...image,
-                                  storeName: viewingTicket.storeName,
-                                  storeNo: viewingTicket.storeNo,
+                                  return {
+                                    ...currentSelections,
+                                    [viewingTicket.id]: nextImageIds,
+                                  }
                                 })
-                              }
-                              aria-label={`View ${image.label} for ticket ${viewingTicket.ticketId}`}
-                              className="absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-lg bg-blue-600 p-3 text-white transition-colors hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
-                            >
-                              <Eye className="h-5 w-5" aria-hidden="true" />
-                            </button>
-                          </div>
-                          <figcaption className="border-t border-gray-200 bg-white px-3 py-2 text-xs font-semibold text-gray-700">
-                            <div>{image.label}</div>
-                            <div className="mt-1 font-normal text-gray-600">
-                              Date: {formatSubmissionDate(image.createdAt)}
+                              }}
+                              className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                            />
+                            <div className="relative">
+                              <img
+                                src={image.src}
+                                alt={`${image.label} for ticket ${viewingTicket.ticketId}`}
+                                loading="lazy"
+                                className="h-[8rem] w-full min-w-0 max-w-full bg-gray-50 object-contain"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSelectedImage({
+                                    ...image,
+                                    storeName: viewingTicket.storeName,
+                                    storeNo: viewingTicket.storeNo,
+                                  })
+                                }
+                                aria-label={`View ${image.label} for ticket ${viewingTicket.ticketId}`}
+                                className="absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-lg bg-blue-600 p-2 text-white transition-colors hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+                              >
+                                <Eye className="h-4 w-4" aria-hidden="true" />
+                              </button>
                             </div>
-                          </figcaption>
-                        </figure>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-sm text-gray-500">No images for this creator.</p>
-                  )}
-                </section>
-              ))}
+                            <figcaption className="border-t border-gray-200 bg-white px-2 py-1 text-[10px] font-semibold text-gray-700">
+                              <div>{image.label}</div>
+                              <div className="mt-1 font-normal text-gray-600">
+                                Date: {formatSubmissionDate(image.createdAt)}
+                              </div>
+                            </figcaption>
+                          </figure>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-sm text-gray-500">No images for this creator.</p>
+                    )}
+                  </section>
+                ),
+              )}
             </div>
           </div>
         </div>
@@ -1318,9 +1307,7 @@ export default function Images() {
           progress={
             reportLoading
               ? `Fetched ${reportProgress.ticketsFetched.toLocaleString()} tickets from ${reportProgress.completedForms} of ${reportProgress.totalForms} forms${
-                  reportProgress.failedForms
-                    ? ` (${reportProgress.failedForms} failed)`
-                    : ''
+                  reportProgress.failedForms ? ` (${reportProgress.failedForms} failed)` : ''
                 }.`
               : undefined
           }
