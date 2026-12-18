@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react'
+import React, { useState, useMemo, useRef, useDeferredValue, useEffect } from 'react'
 
 /**
  * Column config:
@@ -46,6 +46,7 @@ export default function DynamicTable({
   onRowLeave = null,
   wrapCells = true, // true: long text expands the row height instead of showing "..."
   sortBy = 'id',
+  pageSize = 0,
 }) {
   // Short, fixed-format columns (dates, totals, ids) should never wrap onto a second line.
   // Set `noWrap: true/false` on a column to override this guess.
@@ -56,6 +57,10 @@ export default function DynamicTable({
   const [localSearchQuery, setLocalSearchQuery] = useState('')
   const [selectedColumnKey, setSelectedColumnKey] = useState('All')
   const [selectedColumnValue, setSelectedColumnValue] = useState('All')
+  const [currentPage, setCurrentPage] = useState(0)
+  const [filteredData, setFilteredData] = useState([])
+  const [isFiltering, setIsFiltering] = useState(false)
+  const deferredSearchQuery = useDeferredValue(localSearchQuery)
   const rowCheckboxClickRef = useRef(false)
   const hasRowCheckboxColumn = columns.some(
     (col) => col.rowCheckbox || ['checkbox', 'select', 'selected'].includes(col.key),
@@ -76,10 +81,31 @@ export default function DynamicTable({
     return [...new Set(values)].sort()
   }, [data, selectedColumnKey])
 
+  const searchFieldColumns = useMemo(
+    () => columns.map((col) => col.key).filter(Boolean),
+    [columns],
+  )
+  const activeSearchFields = searchFields.length > 0 ? searchFields : searchFieldColumns
+  const searchableData = useMemo(
+    () =>
+      data.map((item) => ({
+        item,
+        searchText: activeSearchFields
+          .map((field) => {
+            const value = item[field]
+            return value === undefined || value === null ? '' : String(value)
+          })
+          .join('\u0000')
+          .toLowerCase(),
+      })),
+    [data, activeSearchFields],
+  )
+
   // Handle parent state resets if user switches columns midpoint
   const handleColumnKeyChange = (e) => {
     setSelectedColumnKey(e.target.value)
     setSelectedColumnValue('All') // Reset inner value lookup
+    setCurrentPage(0)
   }
 
   const renderCellValue = (value) => {
@@ -143,8 +169,7 @@ export default function DynamicTable({
     )
   }
 
-  // 2. Refined Calculation Loop filtering table datasets matching both selection options
-  const filteredData = useMemo(() => {
+  const sortedData = useMemo(() => {
     // Comparator: numeric id when possible, fallback to string compare
     const compareByIdDesc = (a, b) => {
       const ai = a && a.id !== undefined && a.id !== null ? Number(a.id) : NaN
@@ -176,30 +201,84 @@ export default function DynamicTable({
       })
     }
 
-    const results = data.filter((item) => {
-      // Step A: Handle Local Text Field Queries
-      const activeSearchFields =
-        searchFields.length > 0 ? searchFields : columns.map((c) => c.key).filter(Boolean)
-      const matchesSearch =
-        activeSearchFields.length === 0 ||
-        activeSearchFields.some((field) => {
-          const val = item[field]
-          return val ? String(val).toLowerCase().includes(localSearchQuery.toLowerCase()) : false
-        })
+    return searchableData.slice().sort((a, b) => compareBySortFieldDesc(a.item, b.item))
+  }, [searchableData, sortBy])
 
-      // Step B: Handle Dynamic Column Match Filtering
-      let matchesColumnFilter = true
-      if (selectedColumnKey !== 'All' && selectedColumnValue !== 'All') {
-        const itemValue = item[selectedColumnKey]
-        matchesColumnFilter =
-          itemValue !== undefined && itemValue !== null && String(itemValue) === selectedColumnValue
+  useEffect(() => {
+    const normalizedQuery = deferredSearchQuery.toLowerCase()
+    const hasColumnFilter = selectedColumnKey !== 'All' && selectedColumnValue !== 'All'
+
+    if (!normalizedQuery && !hasColumnFilter) {
+      setFilteredData(sortedData)
+      setIsFiltering(false)
+      return
+    }
+
+    let active = true
+    let timeoutId
+    let index = 0
+    const matches = []
+
+    const processChunk = () => {
+      if (!active) return
+
+      const endIndex = Math.min(index + 2000, sortedData.length)
+      for (; index < endIndex; index += 1) {
+        const entry = sortedData[index]
+        const matchesSearch =
+          !normalizedQuery ||
+          activeSearchFields.length === 0 ||
+          entry.searchText.includes(normalizedQuery)
+        let matchesColumnFilter = true
+
+        if (hasColumnFilter) {
+          const itemValue = entry.item[selectedColumnKey]
+          matchesColumnFilter =
+            itemValue !== undefined &&
+            itemValue !== null &&
+            String(itemValue) === selectedColumnValue
+        }
+
+        if (matchesSearch && matchesColumnFilter) {
+          matches.push(entry)
+        }
       }
 
-      return matchesSearch && matchesColumnFilter
-    })
+      if (index < sortedData.length) {
+        timeoutId = window.setTimeout(processChunk, 0)
+      } else {
+        setFilteredData(matches)
+        setIsFiltering(false)
+      }
+    }
 
-    return results.slice().sort(compareBySortFieldDesc)
-  }, [data, localSearchQuery, selectedColumnKey, selectedColumnValue, searchFields, columns, sortBy])
+    setIsFiltering(true)
+    processChunk()
+
+    return () => {
+      active = false
+      window.clearTimeout(timeoutId)
+    }
+  }, [
+    sortedData,
+    deferredSearchQuery,
+    activeSearchFields,
+    selectedColumnKey,
+    selectedColumnValue,
+  ])
+
+  const pageCount =
+    pageSize > 0 ? Math.max(1, Math.ceil(filteredData.length / pageSize)) : 1
+  const visiblePage = Math.min(currentPage, pageCount - 1)
+  const visibleData =
+    pageSize > 0
+      ? filteredData.slice(visiblePage * pageSize, (visiblePage + 1) * pageSize)
+      : filteredData
+  const visibleRows = visibleData.map(({ item }) => item)
+
+  useEffect(() => {
+    setCurrentPage(0)
+  }, [data, deferredSearchQuery, selectedColumnKey, selectedColumnValue])
 
   const handleTableRowClick = (event, row) => {
     if (rowCheckboxClickRef.current) return
@@ -245,8 +324,10 @@ export default function DynamicTable({
           <h3 className="text-xs font-bold uppercase tracking-wider text-gray-100">
             {registryLabel}
           </h3>
-          <p className="text-[11px] text-gray-400">
-            Showing {filteredData.length} of {data.length} registered entries
+          <p className="text-[11px] text-gray-400" aria-live="polite">
+            {isFiltering
+              ? `Searching ${data.length.toLocaleString()} entries...`
+              : `Showing ${filteredData.length.toLocaleString()} of ${data.length.toLocaleString()} registered entries`}
           </p>
         </div>
 
@@ -257,7 +338,10 @@ export default function DynamicTable({
             type="text"
             placeholder="Search matching entries..."
             value={localSearchQuery}
-            onChange={(e) => setLocalSearchQuery(e.target.value)}
+            onChange={(e) => {
+              setLocalSearchQuery(e.target.value)
+              setCurrentPage(0)
+            }}
             className="w-full sm:w-48 bg-white text-xs text-gray-800 placeholder-gray-500 rounded border border-gray-300 px-3 py-1.5 font-medium shadow-sm focus:outline-none focus:border-red-500 focus:ring-1 focus:ring-red-500 transition-colors"
           />
 
@@ -281,7 +365,10 @@ export default function DynamicTable({
           {/* Select Component 2: Unique value targeting dropdown */}
           <select
             value={selectedColumnValue}
-            onChange={(e) => setSelectedColumnValue(e.target.value)}
+            onChange={(e) => {
+              setSelectedColumnValue(e.target.value)
+              setCurrentPage(0)
+            }}
             disabled={selectedColumnKey === 'All'}
             className="bg-white text-xs text-gray-800 rounded border border-gray-300 px-2 py-1.5 font-medium shadow-sm focus:outline-none focus:border-red-500 focus:ring-1 focus:ring-red-500 transition-colors cursor-pointer disabled:bg-gray-100 disabled:text-gray-400 disabled:border-gray-200 disabled:cursor-not-allowed"
           >
@@ -321,8 +408,8 @@ export default function DynamicTable({
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100 text-xs font-medium text-gray-700">
-            {filteredData.length > 0 ? (
-              filteredData.map((row, rowIdx) => (
+            {visibleRows.length > 0 ? (
+              visibleRows.map((row, rowIdx) => (
                 <tr
                   key={row.id || rowIdx}
                   onClick={(event) => handleTableRowClick(event, row)}
@@ -369,6 +456,37 @@ export default function DynamicTable({
           </tbody>
         </table>
       </div>
+
+      {pageSize > 0 && filteredData.length > pageSize && (
+        <div className="flex flex-col gap-2 border-t border-gray-100 px-4 py-3 text-xs text-gray-600 sm:flex-row sm:items-center sm:justify-between">
+          <span>
+            Showing {visiblePage * pageSize + 1}–
+            {Math.min((visiblePage + 1) * pageSize, filteredData.length)} of {filteredData.length}{' '}
+            matches
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCurrentPage((page) => Math.max(0, page - 1))}
+              disabled={visiblePage === 0}
+              className="rounded bg-blue-600 px-3 py-1.5 font-semibold text-white transition-colors hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Previous
+            </button>
+            <span>
+              Page {visiblePage + 1} of {pageCount}
+            </span>
+            <button
+              type="button"
+              onClick={() => setCurrentPage((page) => Math.min(pageCount - 1, page + 1))}
+              disabled={visiblePage >= pageCount - 1}
+              className="rounded bg-emerald-600 px-3 py-1.5 font-semibold text-white transition-colors hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Next
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Absolute Bottom Ledger Status Footer */}
       <div className="border-t border-gray-100 px-6 py-3 bg-gray-50/30 flex items-center justify-between text-[11px] text-gray-400 lg:shrink-0">

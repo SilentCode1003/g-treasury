@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { FileDown, Image as ImageIcon, Pencil, X } from 'lucide-react'
+import { Eye, FileDown, Image as ImageIcon, Pencil, X } from 'lucide-react'
 import jsPDF from 'jspdf'
 import Layout from '../components/Layout'
 import DynamicTable from '../components/DynamicTable'
 import LoadingOverlay from '../components/LoadingOverlay'
 import { apiClient } from '../../api/axios'
+
+const IMAGE_SEARCH_FIELDS = ['storeNo', 'storeName', 'ticketId', 'createdBy']
 
 const formatSubmissionDate = (date) => {
   if (typeof date !== 'string' || !date) return 'Date unavailable'
@@ -113,41 +115,37 @@ const getTicketImages = (ticket) =>
     },
   )
 
-const groupTicketsByStore = (tickets) => {
-  const stores = new Map()
+const mergeReportTickets = (ticketsById, formId, reportTickets, ticketIndexOffset = 0) => {
+  reportTickets.forEach((ticket, ticketIndex) => {
+    const ticketKey = ticket.ticket_id || `${formId}:${ticketIndexOffset + ticketIndex}`
+    const existingTicket = ticketsById.get(ticketKey)
 
-  tickets.forEach((ticket) => {
-    const { key, storeNo, storeName } = getTicketStoreDetails(ticket)
-
-    if (!stores.has(key)) {
-      stores.set(key, {
-        key,
-        storeNo,
-        storeName,
-        creatorNames: [],
-        images: [],
-      })
+    if (!existingTicket) {
+      ticketsById.set(ticketKey, ticket)
+      return
     }
 
-    const store = stores.get(key)
-    getTicketCreatorNames(ticket).forEach((creatorName) => {
-      if (
-        !store.creatorNames.some(
-          (existingName) => existingName.toLowerCase() === creatorName.toLowerCase(),
-        )
-      ) {
-        store.creatorNames.push(creatorName)
-      }
+    const existingSubmissions = Array.isArray(existingTicket.form_submissions)
+      ? existingTicket.form_submissions
+      : []
+    const ticketSubmissions = Array.isArray(ticket.form_submissions)
+      ? ticket.form_submissions
+      : []
+    const submissionsById = new Map()
+    const submissions = [...existingSubmissions, ...ticketSubmissions]
+    submissions.forEach((submission, submissionIndex) => {
+      const submissionKey =
+        submission.id ??
+        `${submission.form_id ?? formId}:${submission.created_at ?? ''}:${submissionIndex}`
+      submissionsById.set(submissionKey, submission)
     })
-    store.images.push(
-      ...getTicketImages(ticket).map((image) => ({
-        ...image,
-        ticketId: ticket.ticket_id,
-      })),
-    )
-  })
 
-  return Array.from(stores.values())
+    ticketsById.set(ticketKey, {
+      ...existingTicket,
+      ...ticket,
+      form_submissions: Array.from(submissionsById.values()),
+    })
+  })
 }
 
 const groupImagesByCreator = (images, creatorNames = []) => {
@@ -229,7 +227,7 @@ const exportStoresToPdf = async (stores, fromDate, toDate) => {
     }
 
     doc.setFont('helvetica', 'bold')
-    doc.setFontSize(24)
+    doc.setFontSize(36)
     doc.text(`${store.storeNo} ${store.storeName}`, pageWidth / 2, 34, {
       align: 'center',
       maxWidth: contentWidth,
@@ -302,17 +300,28 @@ export default function Images() {
   const [toDate, setToDate] = useState('')
   const [tickets, setTickets] = useState([])
   const [selectedTicketKeys, setSelectedTicketKeys] = useState([])
+  const [selectedImageIdsByTicket, setSelectedImageIdsByTicket] = useState({})
   const [storeNameOverrides, setStoreNameOverrides] = useState({})
   const [editingStoreKey, setEditingStoreKey] = useState(null)
   const [storeNameDraft, setStoreNameDraft] = useState('')
   const [viewingTicketKey, setViewingTicketKey] = useState(null)
   const [reportLoading, setReportLoading] = useState(false)
+  const [reportProgress, setReportProgress] = useState({
+    completedForms: 0,
+    totalForms: 0,
+    ticketsFetched: 0,
+    failedForms: 0,
+  })
+  const [reportCancelled, setReportCancelled] = useState(false)
   const [pdfExportLoading, setPdfExportLoading] = useState(false)
   const [reportError, setReportError] = useState('')
   const [hasSearched, setHasSearched] = useState(false)
   const [selectedImage, setSelectedImage] = useState(null)
   const [pdfExportError, setPdfExportError] = useState('')
   const reportFormsDropdownRef = useRef(null)
+  const reportRequestControllerRef = useRef(null)
+  const reportRequestIdRef = useRef(0)
+  const reportTicketsRef = useRef(new Map())
   const handleNavigate = () => {}
 
   useEffect(() => {
@@ -348,32 +357,28 @@ export default function Images() {
 
     return () => {
       active = false
+      reportRequestIdRef.current += 1
+      reportRequestControllerRef.current?.abort()
     }
   }, [])
 
   const invalidRange = fromDate && toDate && fromDate > toDate
-  const storeGroups = useMemo(
-    () =>
-      groupTicketsByStore(tickets).map((store) => ({
-        ...store,
-        storeName: storeNameOverrides[store.key] ?? store.storeName,
-      })),
-    [tickets, storeNameOverrides],
-  )
   const ticketRows = useMemo(
     () =>
       tickets
         .map((ticket, index) => {
           const { key, storeNo, storeName } = getTicketStoreDetails(ticket)
           const ticketId = ticket.ticket_id || `Ticket ${index + 1}`
-          const images = getTicketImages(ticket).map((image) => ({
+          const id = getTicketRowId(ticket, index)
+          const images = getTicketImages(ticket).map((image, imageIndex) => ({
             ...image,
             ticketId,
+            selectionId: `${id}:${image.submissionKey}:${image.label}:${image.index}:${imageIndex}`,
           }))
           const creatorNames = getTicketCreatorNames(ticket)
 
           return {
-            id: getTicketRowId(ticket, index),
+            id,
             key,
             storeNo,
             storeName: storeNameOverrides[key] ?? storeName,
@@ -381,21 +386,30 @@ export default function Images() {
             date: getTicketDate(ticket),
             creatorNames,
             createdBy: creatorNames.join(', '),
-            selected: selectedTicketKeys.includes(getTicketRowId(ticket, index)),
             images,
             imageCount: images.length,
           }
         }),
-    [tickets, storeNameOverrides, selectedTicketKeys],
+    [tickets, storeNameOverrides],
   )
+  const imageCount = useMemo(
+    () => ticketRows.reduce((count, ticket) => count + ticket.imageCount, 0),
+    [ticketRows],
+  )
+  const selectedTicketKeySet = useMemo(() => new Set(selectedTicketKeys), [selectedTicketKeys])
   const selectedTickets = useMemo(
-    () => ticketRows.filter((ticket) => selectedTicketKeys.includes(ticket.id)),
-    [ticketRows, selectedTicketKeys],
+    () => ticketRows.filter((ticket) => selectedTicketKeySet.has(ticket.id)),
+    [ticketRows, selectedTicketKeySet],
   )
   const selectedPdfStores = useMemo(() => {
     const stores = new Map()
 
     selectedTickets.forEach((ticket) => {
+      const selectedImageIds = selectedImageIdsByTicket[ticket.id]
+      const images = selectedImageIds
+        ? ticket.images.filter((image) => selectedImageIds.includes(image.selectionId))
+        : ticket.images
+
       if (!stores.has(ticket.key)) {
         stores.set(ticket.key, {
           key: ticket.key,
@@ -405,16 +419,22 @@ export default function Images() {
         })
       }
 
-      stores.get(ticket.key).images.push(...ticket.images)
+      stores.get(ticket.key).images.push(...images)
     })
 
-    return Array.from(stores.values())
-  }, [selectedTickets])
+    return Array.from(stores.values()).filter((store) => store.images.length > 0)
+  }, [selectedTickets, selectedImageIdsByTicket])
+  const selectedPdfImageCount = selectedPdfStores.reduce(
+    (count, store) => count + store.images.length,
+    0,
+  )
   const allTicketsSelected =
     ticketRows.length > 0 && selectedTickets.length === ticketRows.length
   const viewingTicket = ticketRows.find((ticket) => ticket.id === viewingTicketKey)
-  const imageCount = storeGroups.reduce((count, store) => count + store.images.length, 0)
-
+  const selectedViewingImageIds = viewingTicket
+    ? selectedImageIdsByTicket[viewingTicket.id] ??
+      viewingTicket.images.map((image) => image.selectionId)
+    : []
   useEffect(() => {
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
@@ -474,80 +494,146 @@ export default function Images() {
     event.preventDefault()
     if (selectedFormIds.length === 0 || !fromDate || !toDate || invalidRange) return
 
+    reportRequestControllerRef.current?.abort()
+    const controller = new AbortController()
+    const requestId = reportRequestIdRef.current + 1
+    reportRequestIdRef.current = requestId
+    reportRequestControllerRef.current = controller
+    reportTicketsRef.current = new Map()
+
     setReportLoading(true)
+    setReportProgress({
+      completedForms: 0,
+      totalForms: selectedFormIds.length,
+      ticketsFetched: 0,
+      failedForms: 0,
+    })
+    setReportCancelled(false)
     setReportError('')
     setHasSearched(true)
+    setTickets([])
     setStoreNameOverrides({})
     setEditingStoreKey(null)
     setStoreNameDraft('')
     setSelectedTicketKeys([])
+    setSelectedImageIdsByTicket({})
     setViewingTicketKey(null)
     setSelectedImage(null)
 
+    const ticketsById = new Map()
+    reportTicketsRef.current = ticketsById
+    const failedFormIds = []
+    let nextFormIndex = 0
+    let completedForms = 0
+
     try {
-      const reports = await Promise.all(
-        selectedFormIds.map(async (formId) => {
-          const response = await apiClient.get('/report/by-form', {
-            params: {
-              date_from: fromDate,
-              date_to: toDate,
-              form_id: formId,
-            },
-          })
-          const reportTickets = response.data?.data?.tickets
+      const fetchNextForm = async () => {
+        while (!controller.signal.aborted) {
+          const formIndex = nextFormIndex
+          nextFormIndex += 1
+          if (formIndex >= selectedFormIds.length) return
 
-          if (!Array.isArray(reportTickets)) {
-            throw new Error('The report service returned an invalid ticket response.')
+          const formId = selectedFormIds[formIndex]
+
+          try {
+            const response = await apiClient.get('/report/by-form', {
+              params: {
+                date_from: fromDate,
+                date_to: toDate,
+                form_id: formId,
+              },
+              signal: controller.signal,
+            })
+            if (controller.signal.aborted) return
+
+            const reportTickets = response.data?.data?.tickets
+            if (!Array.isArray(reportTickets)) {
+              throw new Error('The report service returned an invalid ticket response.')
+            }
+
+            const chunkSize = 250
+            for (let offset = 0; offset < reportTickets.length; offset += chunkSize) {
+              if (controller.signal.aborted) return
+
+              mergeReportTickets(
+                ticketsById,
+                formId,
+                reportTickets.slice(offset, offset + chunkSize),
+                offset,
+              )
+              setReportProgress({
+                completedForms,
+                totalForms: selectedFormIds.length,
+                ticketsFetched: ticketsById.size,
+                failedForms: failedFormIds.length,
+              })
+              if (offset + chunkSize < reportTickets.length) {
+                await new Promise((resolve) => window.setTimeout(resolve, 0))
+              }
+            }
+          } catch {
+            if (controller.signal.aborted) return
+            failedFormIds.push(formId)
+          } finally {
+            if (!controller.signal.aborted) {
+              completedForms += 1
+              setReportProgress({
+                completedForms,
+                totalForms: selectedFormIds.length,
+                ticketsFetched: ticketsById.size,
+                failedForms: failedFormIds.length,
+              })
+            }
           }
+        }
+      }
 
-          return { formId, tickets: reportTickets }
-        }),
-      )
-      const ticketsById = new Map()
+      const workerCount = Math.min(2, selectedFormIds.length)
+      await Promise.all(Array.from({ length: workerCount }, () => fetchNextForm()))
 
-      reports.forEach(({ formId, tickets: reportTickets }) => {
-        reportTickets.forEach((ticket, ticketIndex) => {
-          const ticketKey = ticket.ticket_id || `${formId}:${ticketIndex}`
-          const existingTicket = ticketsById.get(ticketKey)
+      if (requestId !== reportRequestIdRef.current) return
 
-          if (!existingTicket) {
-            ticketsById.set(ticketKey, ticket)
-            return
-          }
-
-          const existingSubmissions = Array.isArray(existingTicket.form_submissions)
-            ? existingTicket.form_submissions
-            : []
-          const ticketSubmissions = Array.isArray(ticket.form_submissions)
-            ? ticket.form_submissions
-            : []
-          const submissionsById = new Map()
-          const submissions = [...existingSubmissions, ...ticketSubmissions]
-          submissions.forEach((submission, submissionIndex) => {
-            const submissionKey =
-              submission.id ??
-              `${submission.form_id ?? formId}:${submission.created_at ?? ''}:${submissionIndex}`
-            submissionsById.set(submissionKey, submission)
-          })
-
-          ticketsById.set(ticketKey, {
-            ...existingTicket,
-            ...ticket,
-            form_submissions: Array.from(submissionsById.values()),
-          })
-        })
-      })
-
-      const reportResults = Array.from(ticketsById.values())
-      setTickets(reportResults)
+      setTickets(Array.from(ticketsById.values()))
       setSelectedTicketKeys([])
+      setSelectedImageIdsByTicket({})
+
+      if (controller.signal.aborted) {
+        setReportCancelled(true)
+      } else if (failedFormIds.length > 0) {
+        const failedFormNames = failedFormIds.map(
+          (formId) =>
+            reportForms.find((form) => String(form.id) === String(formId))?.name ||
+            String(formId),
+        )
+        const failureSummary =
+          failedFormNames.length <= 3
+            ? failedFormNames.join(', ')
+            : `${failedFormNames.slice(0, 3).join(', ')} and ${failedFormNames.length - 3} more`
+
+        setReportError(
+          `Unable to load ${failedFormIds.length} form(s): ${failureSummary}. Showing the forms that loaded successfully.`,
+        )
+      }
     } catch (error) {
-      setTickets([])
-      setSelectedTicketKeys([])
-      setReportError(error.response?.data?.message || 'Unable to load report images.')
+      if (requestId === reportRequestIdRef.current && !controller.signal.aborted) {
+        setTickets(Array.from(ticketsById.values()))
+        setReportError(error.response?.data?.message || 'Unable to load report images.')
+      }
     } finally {
-      setReportLoading(false)
+      if (requestId === reportRequestIdRef.current) {
+        setReportLoading(false)
+        reportRequestControllerRef.current = null
+      }
     }
+  }
+
+  const handleCancelReportSearch = () => {
+    reportRequestIdRef.current += 1
+    reportRequestControllerRef.current?.abort()
+    reportRequestControllerRef.current = null
+    setTickets(Array.from(reportTicketsRef.current.values()))
+    setReportCancelled(true)
+    setReportLoading(false)
   }
 
   const handleExportPdf = async () => {
@@ -563,6 +649,28 @@ export default function Images() {
     }
   }
 
+  const handleTicketSelectionChange = (ticket, isSelected) => {
+    setSelectedTicketKeys((currentKeys) => {
+      if (isSelected) {
+        return currentKeys.includes(ticket.id) ? currentKeys : [...currentKeys, ticket.id]
+      }
+
+      return currentKeys.filter((key) => key !== ticket.id)
+    })
+
+    if (isSelected) {
+      setViewingTicketKey(ticket.id)
+      return
+    }
+
+    setSelectedImageIdsByTicket((currentSelections) => {
+      const nextSelections = { ...currentSelections }
+      delete nextSelections[ticket.id]
+      return nextSelections
+    })
+    setViewingTicketKey((currentKey) => (currentKey === ticket.id ? null : currentKey))
+  }
+
   const ticketColumns = [
     {
       header: 'Select',
@@ -574,11 +682,12 @@ export default function Images() {
           <input
             type="checkbox"
             checked={allTicketsSelected}
-            onChange={() =>
+            onChange={() => {
               setSelectedTicketKeys(
                 allTicketsSelected ? [] : ticketRows.map((ticket) => ticket.id),
               )
-            }
+              setSelectedImageIdsByTicket({})
+            }}
             disabled={reportLoading || pdfExportLoading}
             aria-label="Select all tickets for PDF export"
             className="h-4 w-4 rounded border-gray-300 accent-black focus:ring-white"
@@ -588,19 +697,12 @@ export default function Images() {
       render: (store) => (
         <input
           type="checkbox"
-          checked={store.selected}
+          checked={selectedTicketKeySet.has(store.id)}
           disabled={reportLoading || pdfExportLoading}
           aria-label={`Include ticket ${store.ticketId} in PDF export`}
           onClick={(event) => event.stopPropagation()}
           onChange={(event) => {
-            const isSelected = event.target.checked
-            setSelectedTicketKeys((currentKeys) => {
-              if (!isSelected) {
-                return currentKeys.filter((key) => key !== store.id)
-              }
-
-              return currentKeys.includes(store.id) ? currentKeys : [...currentKeys, store.id]
-            })
+            handleTicketSelectionChange(store, event.target.checked)
           }}
           className="h-4 w-4 rounded border-gray-300 text-red-600 focus:ring-red-600"
         />
@@ -726,7 +828,7 @@ export default function Images() {
       notificationCount={3}
     >
       <div className="mx-auto flex h-auto flex-col space-y-4 overflow-visible lg:h-[calc(100vh-110px)] lg:overflow-hidden">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between lg:shrink-0">
+        <div className="flex flex-col gap-4 2xl:flex-row 2xl:items-end 2xl:justify-between 2xl:shrink-0">
           <div>
             <div className="mb-2 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest text-gray-400">
               <span>Masters</span>
@@ -754,19 +856,19 @@ export default function Images() {
           </div>
           <form
             onSubmit={handleReportSearch}
-            className="flex flex-col gap-3 sm:flex-row sm:items-end"
+            className="flex w-full min-w-0 flex-col gap-3 2xl:flex-row 2xl:items-end"
           >
-            <div className="rounded border border-gray-200 bg-white p-3 shadow-sm">
-              <div className="flex items-center gap-2">
+            <div className="w-full min-w-0 rounded border border-gray-200 bg-white p-3 shadow-sm 2xl:w-auto 2xl:shrink-0">
+              <div className="flex min-w-0 items-center gap-2">
                 <span className="shrink-0 text-xs font-semibold uppercase tracking-wider text-gray-500">
                   Report forms
                 </span>
-                <details ref={reportFormsDropdownRef} className="group relative">
+                <details ref={reportFormsDropdownRef} className="group relative min-w-0 flex-1 2xl:flex-none">
                   <summary
-                    className="flex h-10 min-w-48 cursor-pointer list-none items-center justify-between gap-3 rounded border border-gray-200 bg-white px-3 text-sm text-black outline-none transition focus:border-red-600 focus:ring-1 focus:ring-red-600 [&::-webkit-details-marker]:hidden"
+                    className="flex h-10 w-full min-w-0 cursor-pointer list-none items-center justify-between gap-3 rounded border border-gray-200 bg-white px-3 text-sm text-black outline-none transition focus:border-red-600 focus:ring-1 focus:ring-red-600 2xl:min-w-48 [&::-webkit-details-marker]:hidden"
                     aria-label="Choose report forms"
                   >
-                    <span className="truncate">
+                    <span className="min-w-0 truncate">
                       {reportFormsLoading
                         ? 'Loading report forms...'
                         : reportFormsError
@@ -779,7 +881,7 @@ export default function Images() {
                       ▾
                     </span>
                   </summary>
-                  <div className="absolute right-0 z-20 mt-1 max-h-64 w-72 overflow-y-auto rounded border border-gray-200 bg-white p-2 shadow-lg">
+                  <div className="absolute right-0 z-20 mt-1 max-h-64 w-72 max-w-[calc(100vw_-_2rem)] overflow-y-auto rounded border border-gray-200 bg-white p-2 shadow-lg">
                     {reportFormsLoading ? (
                       <p className="px-2 py-2 text-sm text-gray-500">Loading report forms...</p>
                     ) : reportFormsError ? (
@@ -819,8 +921,8 @@ export default function Images() {
                 <span className="mt-1 block text-xs text-red-700">{reportFormsError}</span>
               )}
             </div>
-            <section className="rounded border border-gray-200 bg-white p-3 shadow-sm">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <section className="w-full min-w-0 flex-1 rounded border border-gray-200 bg-white p-3 shadow-sm">
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
                 <label className="flex flex-1 items-center gap-2 sm:min-w-36">
                   <span className="shrink-0 text-xs font-semibold uppercase tracking-wider text-gray-500">
                     From
@@ -854,13 +956,22 @@ export default function Images() {
                       setFromDate('')
                       setToDate('')
                       setTickets([])
+                      reportTicketsRef.current = new Map()
                       setSelectedTicketKeys([])
+                      setSelectedImageIdsByTicket({})
                       setStoreNameOverrides({})
                       setEditingStoreKey(null)
                       setStoreNameDraft('')
                       setViewingTicketKey(null)
                       setSelectedImage(null)
                       setReportError('')
+                      setReportCancelled(false)
+                      setReportProgress({
+                        completedForms: 0,
+                        totalForms: 0,
+                        ticketsFetched: 0,
+                        failedForms: 0,
+                      })
                       setHasSearched(false)
                     }}
                     disabled={
@@ -923,7 +1034,12 @@ export default function Images() {
             <button
               type="button"
               onClick={handleExportPdf}
-              disabled={selectedTickets.length === 0 || reportLoading || pdfExportLoading}
+              disabled={
+                selectedTickets.length === 0 ||
+                selectedPdfImageCount === 0 ||
+                reportLoading ||
+                pdfExportLoading
+              }
               className="inline-flex h-10 items-center justify-center gap-2 rounded bg-black px-4 text-xs font-bold uppercase tracking-wider text-white transition-colors hover:bg-neutral-800 focus:outline-none focus:ring-2 focus:ring-red-600 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <FileDown className="h-4 w-4" />
@@ -941,13 +1057,6 @@ export default function Images() {
           <div className="rounded border border-gray-200 bg-white px-5 py-12 text-center text-sm text-gray-500 shadow-sm">
             Loading report images...
           </div>
-        ) : reportError ? (
-          <div
-            role="alert"
-            className="rounded border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
-          >
-            {reportError}
-          </div>
         ) : !hasSearched ? (
           <div className="rounded border border-gray-200 bg-white px-5 py-12 text-center shadow-sm">
             <ImageIcon className="mx-auto h-8 w-8 text-red-600" />
@@ -958,15 +1067,40 @@ export default function Images() {
           </div>
         ) : tickets.length > 0 ? (
           <div className="flex min-h-0 flex-1 flex-col gap-3">
+            {reportCancelled && (
+              <p className="rounded border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+                Loading cancelled. Showing the {tickets.length.toLocaleString()} tickets fetched so far.
+              </p>
+            )}
+            {reportError && (
+              <p
+                role="alert"
+                className="rounded border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+              >
+                {reportError}
+              </p>
+            )}
             <DynamicTable
               data={ticketRows}
-              searchFields={['storeNo', 'storeName', 'ticketId', 'createdBy']}
+              searchFields={IMAGE_SEARCH_FIELDS}
               columns={ticketColumns}
               sortBy="date"
+              pageSize={100}
               registryLabel="Store Image Gallery"
               footerLabel="Ticket report results"
-              footerMeta={`${selectedTickets.length} tickets selected for PDF`}
+              footerMeta={`${selectedTickets.length} tickets · ${selectedPdfImageCount} images selected for PDF`}
             />
+          </div>
+        ) : reportCancelled ? (
+          <div className="rounded border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            Loading cancelled before any tickets were fetched.
+          </div>
+        ) : reportError ? (
+          <div
+            role="alert"
+            className="rounded border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+          >
+            {reportError}
           </div>
         ) : (
           <div className="rounded border border-gray-200 bg-white px-5 py-12 text-center shadow-sm">
@@ -988,7 +1122,7 @@ export default function Images() {
             className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded bg-white shadow-2xl"
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="flex items-center justify-between gap-4 border-b border-gray-200 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-gray-200 p-4">
               <div>
                 <h2 className="text-base font-bold text-black">{viewingTicket.storeName}</h2>
                 <p className="mt-1 text-xs text-gray-500">
@@ -997,14 +1131,51 @@ export default function Images() {
                   {viewingTicket.images.length === 1 ? 'image' : 'images'}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setViewingTicketKey(null)}
-                aria-label="Close store images"
-                className="rounded p-2 text-gray-600 transition hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-red-600"
-              >
-                <X className="h-5 w-5" />
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-gray-500">
+                  {selectedViewingImageIds.length} of {viewingTicket.images.length} selected
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedImageIdsByTicket((currentSelections) => ({
+                      ...currentSelections,
+                      [viewingTicket.id]: viewingTicket.images.map((image) => image.selectionId),
+                    }))
+                  }
+                  disabled={
+                    selectedViewingImageIds.length === viewingTicket.images.length ||
+                    reportLoading ||
+                    pdfExportLoading
+                  }
+                  className="rounded bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Check all
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedImageIdsByTicket((currentSelections) => ({
+                      ...currentSelections,
+                      [viewingTicket.id]: [],
+                    }))
+                  }
+                  disabled={
+                    selectedViewingImageIds.length === 0 || reportLoading || pdfExportLoading
+                  }
+                  className="rounded bg-rose-600 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-600 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Uncheck all
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewingTicketKey(null)}
+                  aria-label="Close store images"
+                  className="rounded p-2 text-gray-600 transition hover:bg-gray-100 focus:outline-none focus:ring-2 focus:ring-red-600"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
             </div>
             <div className="min-h-0 space-y-6 overflow-y-auto p-4">
               {groupImagesByCreator(
@@ -1020,30 +1191,62 @@ export default function Images() {
                       {group.images.map((image, index) => (
                         <figure
                           key={`${image.ticketId}-${image.submissionKey}-${image.label}-${image.index}-${index}`}
-                          className="overflow-hidden rounded border border-gray-200 bg-gray-50"
+                          className={`relative overflow-hidden rounded border-4 transition-colors ${
+                            selectedViewingImageIds.includes(image.selectionId)
+                              ? 'border-emerald-600 bg-emerald-50 ring-2 ring-emerald-500'
+                              : 'border-gray-200 bg-gray-50'
+                          } has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-emerald-600`}
                         >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSelectedImage({
-                                ...image,
-                                storeName: viewingTicket.storeName,
-                                storeNo: viewingTicket.storeNo,
+                          <input
+                            type="checkbox"
+                            checked={selectedViewingImageIds.includes(image.selectionId)}
+                            disabled={reportLoading || pdfExportLoading}
+                            aria-label={`Include ${image.label} image ${image.index + 1} in PDF export`}
+                            onChange={(event) => {
+                              const isSelected = event.target.checked
+                              const allImageIds = viewingTicket.images.map(
+                                (ticketImage) => ticketImage.selectionId,
+                              )
+
+                              setSelectedImageIdsByTicket((currentSelections) => {
+                                const currentImageIds =
+                                  currentSelections[viewingTicket.id] ?? allImageIds
+                                const nextImageIds = isSelected
+                                  ? [...new Set([...currentImageIds, image.selectionId])]
+                                  : currentImageIds.filter(
+                                      (imageId) => imageId !== image.selectionId,
+                                    )
+
+                                return {
+                                  ...currentSelections,
+                                  [viewingTicket.id]: nextImageIds,
+                                }
                               })
-                            }
-                            aria-label={`View ${image.label} for ticket ${viewingTicket.ticketId}`}
-                            className="group relative block w-full cursor-zoom-in focus:outline-none focus:ring-2 focus:ring-inset focus:ring-red-600"
-                          >
+                            }}
+                            className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                          />
+                          <div className="relative">
                             <img
                               src={image.src}
                               alt={`${image.label} for ticket ${viewingTicket.ticketId}`}
                               loading="lazy"
                               className="h-64 w-full bg-gray-50 object-contain sm:h-72"
                             />
-                            <span className="absolute inset-0 flex items-center justify-center bg-black/0 text-xs font-bold uppercase tracking-wider text-white opacity-0 transition group-hover:bg-black/35 group-hover:opacity-100 group-focus-visible:bg-black/35 group-focus-visible:opacity-100">
-                              Click to view
-                            </span>
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedImage({
+                                  ...image,
+                                  storeName: viewingTicket.storeName,
+                                  storeNo: viewingTicket.storeNo,
+                                })
+                              }
+                              aria-label={`View ${image.label} for ticket ${viewingTicket.ticketId}`}
+                              className="absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-lg bg-blue-600 p-3 text-white transition-colors hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+                            >
+                              <Eye className="h-5 w-5" aria-hidden="true" />
+                            </button>
+                          </div>
                           <figcaption className="border-t border-gray-200 bg-white px-3 py-2 text-xs font-semibold text-gray-700">
                             <div>{image.label}</div>
                             <div className="mt-1 font-normal text-gray-600">
@@ -1112,6 +1315,16 @@ export default function Images() {
               ? 'Loading the selected report forms and store images. This may take a little while.'
               : 'Cropping images and preparing your landscape PDF. Please keep this page open.'
           }
+          progress={
+            reportLoading
+              ? `Fetched ${reportProgress.ticketsFetched.toLocaleString()} tickets from ${reportProgress.completedForms} of ${reportProgress.totalForms} forms${
+                  reportProgress.failedForms
+                    ? ` (${reportProgress.failedForms} failed)`
+                    : ''
+                }.`
+              : undefined
+          }
+          onCancel={reportLoading ? handleCancelReportSearch : undefined}
         />
       )}
     </Layout>

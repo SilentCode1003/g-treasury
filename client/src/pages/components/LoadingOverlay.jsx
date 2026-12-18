@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 
-export default function LoadingOverlay({ title, message }) {
+export default function LoadingOverlay({ title, message, progress, onCancel }) {
   const [dotCount, setDotCount] = useState(0)
 
   useEffect(() => {
@@ -36,12 +36,22 @@ export default function LoadingOverlay({ title, message }) {
             <p id="loading-overlay-message" className="mt-1 text-sm leading-5 text-gray-600">
               {message}
             </p>
+            {progress && <p className="mt-2 text-sm font-semibold text-black">{progress}</p>}
             <p className="mt-3 text-[10px] font-bold uppercase tracking-[0.2em] text-red-600">
               Please wait
               <span aria-hidden="true" className="inline-block w-6 text-left tracking-normal">
                 {'.'.repeat(dotCount)}
               </span>
             </p>
+            {onCancel && (
+              <button
+                type="button"
+                onClick={onCancel}
+                className="mt-4 rounded bg-gray-200 px-4 py-2 text-xs font-bold uppercase tracking-wider text-gray-800 transition-colors hover:bg-gray-300 focus:outline-none focus:ring-2 focus:ring-red-600"
+              >
+                Cancel loading
+              </button>
+            )}
           </div>
         </div>
       </div>
