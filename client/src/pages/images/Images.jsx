@@ -81,9 +81,7 @@ const getTicketReport = (ticket) => {
 
   submissions.forEach((submission) => {
     const report =
-      typeof submission?.responses?.report === 'string'
-        ? submission.responses.report.trim()
-        : ''
+      typeof submission?.responses?.report === 'string' ? submission.responses.report.trim() : ''
     if (!report) return
 
     const timestamp = getDateTimestamp(submission?.created_at)
@@ -1208,7 +1206,7 @@ export default function Images() {
                         {group.images.map((image, index) => (
                           <figure
                             key={`${image.ticketId}-${image.submissionKey}-${image.label}-${image.index}-${index}`}
-                            className={`relative min-w-0 overflow-hidden rounded border-4 transition-colors ${
+                            className={`group relative min-w-0 overflow-hidden rounded border-4 transition-colors ${
                               selectedViewingImageIds.includes(image.selectionId)
                                 ? 'border-emerald-600 bg-emerald-50 ring-2 ring-emerald-500'
                                 : 'border-gray-200 bg-gray-50'
@@ -1259,9 +1257,9 @@ export default function Images() {
                                   })
                                 }
                                 aria-label={`View ${image.label} for ticket ${viewingTicket.ticketId}`}
-                                className="absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-lg bg-blue-600 p-2 text-white transition-colors hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
+                                className="pointer-events-none absolute right-1/50 top-1/6 z-20 -translate-y-1/2 cursor-pointer rounded-lg bg-transparent p-2.5 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 hover:bg-transparent focus-visible:pointer-events-auto focus-visible:opacity-100   focus:ring-offset-2"
                               >
-                                <Eye className="h-4 w-4" aria-hidden="true" />
+                                <Eye className="h-5 w-5 text-blue-600" aria-hidden="true" />
                               </button>
                             </div>
                             <figcaption className="border-t border-gray-200 bg-white px-2 py-1 text-[10px] font-semibold text-gray-700">
