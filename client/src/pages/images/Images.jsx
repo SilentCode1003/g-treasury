@@ -6,7 +6,7 @@ import DynamicTable from '../components/DynamicTable'
 import LoadingOverlay from '../components/LoadingOverlay'
 import { apiClient } from '../../api/axios'
 
-const IMAGE_SEARCH_FIELDS = ['storeNo', 'storeName', 'ticketId', 'createdBy']
+const IMAGE_SEARCH_FIELDS = ['storeNo', 'storeName', 'report', 'ticketId', 'createdBy']
 
 const formatSubmissionDate = (date) => {
   if (typeof date !== 'string' || !date) return 'Date unavailable'
@@ -72,6 +72,28 @@ const getTicketDate = (ticket) => {
   )
 
   return latestSubmissionDate || ticket.created_at || ''
+}
+
+const getTicketReport = (ticket) => {
+  const submissions = Array.isArray(ticket.form_submissions) ? ticket.form_submissions : []
+  let latestReport = ''
+  let latestReportTimestamp = 0
+
+  submissions.forEach((submission) => {
+    const report =
+      typeof submission?.responses?.report === 'string'
+        ? submission.responses.report.trim()
+        : ''
+    if (!report) return
+
+    const timestamp = getDateTimestamp(submission?.created_at)
+    if (!latestReport || timestamp >= latestReportTimestamp) {
+      latestReport = report
+      latestReportTimestamp = timestamp
+    }
+  })
+
+  return latestReport || '—'
 }
 
 const normalizeImages = (images) => {
@@ -374,6 +396,7 @@ export default function Images() {
           key,
           storeNo,
           storeName: storeNameOverrides[key] ?? storeName,
+          report: getTicketReport(ticket),
           ticketId,
           date: getTicketDate(ticket),
           creatorNames,
@@ -758,6 +781,12 @@ export default function Images() {
             </button>
           </div>
         ),
+    },
+    {
+      header: 'Report',
+      key: 'report',
+      minWidth: '14rem',
+      render: (store) => <span className="text-sm text-gray-700">{store.report}</span>,
     },
     {
       header: 'Date',
