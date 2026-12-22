@@ -7,6 +7,7 @@ import LoadingOverlay from '../components/LoadingOverlay'
 import { apiClient } from '../../api/axios'
 
 const IMAGE_SEARCH_FIELDS = ['storeNo', 'storeName', 'report', 'ticketId', 'createdBy']
+const REPORT_PREVIEW_LENGTH = 140
 
 const formatSubmissionDate = (date) => {
   if (typeof date !== 'string' || !date) return 'Date unavailable'
@@ -92,6 +93,33 @@ const getTicketReport = (ticket) => {
   })
 
   return latestReport || '—'
+}
+
+const ReportCell = ({ report }) => {
+  const [expanded, setExpanded] = useState(false)
+  const isLong = report.length > REPORT_PREVIEW_LENGTH
+  const preview = isLong
+    ? `${report.slice(0, REPORT_PREVIEW_LENGTH).trimEnd()}…`
+    : report
+
+  return (
+    <div>
+      <span className="text-sm text-gray-700">{expanded ? report : preview}</span>
+      {isLong && (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={(event) => {
+            event.stopPropagation()
+            setExpanded((currentExpanded) => !currentExpanded)
+          }}
+          className="ml-1 text-xs font-semibold text-red-600 hover:text-red-700 focus:outline-none focus:underline"
+        >
+          {expanded ? 'See less' : 'See more'}
+        </button>
+      )}
+    </div>
+  )
 }
 
 const normalizeImages = (images) => {
@@ -786,7 +814,7 @@ export default function Images() {
       header: 'Report',
       key: 'report',
       minWidth: '14rem',
-      render: (store) => <span className="text-sm text-gray-700">{store.report}</span>,
+      render: (store) => <ReportCell report={store.report} />,
     },
     {
       header: 'Date',
