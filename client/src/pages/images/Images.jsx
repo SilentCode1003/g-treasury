@@ -210,8 +210,19 @@ const groupImagesByCreator = (images, creatorNames = []) => {
   return Array.from(groups.values())
 }
 
-const cropImageToSquare = (src, maxOutputSize) =>
-  new Promise((resolve, reject) => {
+const cropImageToSquare = async (src, maxOutputSize) => {
+  const isDataUrl = src.startsWith('data:image/')
+  const imageBlob = isDataUrl
+    ? null
+    : (
+        await apiClient.get('/report-images/proxy', {
+          params: { url: src },
+          responseType: 'blob',
+        })
+      ).data
+  const imageSrc = isDataUrl ? src : URL.createObjectURL(imageBlob)
+
+  return new Promise((resolve, reject) => {
     const source = new Image()
 
     source.onload = () => {
@@ -241,16 +252,25 @@ const cropImageToSquare = (src, maxOutputSize) =>
           outputSize,
           outputSize,
         )
-        const outputType = src.startsWith('data:image/png') ? 'image/png' : 'image/jpeg'
+        const outputType =
+          src.startsWith('data:image/png') || imageBlob?.type === 'image/png'
+            ? 'image/png'
+            : 'image/jpeg'
         resolve(canvas.toDataURL(outputType, 0.92))
       } catch (error) {
         reject(error)
+      } finally {
+        if (!isDataUrl) URL.revokeObjectURL(imageSrc)
       }
     }
 
-    source.onerror = () => reject(new Error('Unable to load a report image for PDF export.'))
-    source.src = src
+    source.onerror = () => {
+      if (!isDataUrl) URL.revokeObjectURL(imageSrc)
+      reject(new Error('Unable to load a report image for PDF export.'))
+    }
+    source.src = imageSrc
   })
+}
 
 const exportStoresToPdf = async (stores, fromDate, toDate) => {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' })
@@ -411,6 +431,9 @@ export default function Images() {
   }, [])
 
   const invalidRange = fromDate && toDate && fromDate > toDate
+  const allReportFormsSelected =
+    reportForms.length > 0 &&
+    reportForms.every((form) => selectedFormIds.includes(String(form.id)))
   const ticketRows = useMemo(
     () =>
       tickets.map((ticket, index) => {
@@ -935,30 +958,48 @@ export default function Images() {
                     ) : reportForms.length === 0 ? (
                       <p className="px-2 py-2 text-sm text-gray-500">No report forms available.</p>
                     ) : (
-                      reportForms.map((form) => {
-                        const formId = String(form.id)
-                        return (
-                          <label
-                            key={form.id}
-                            className="flex cursor-pointer items-start gap-2 rounded px-2 py-2 text-sm text-gray-700 hover:bg-gray-50"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={selectedFormIds.includes(formId)}
-                              onChange={(event) => {
-                                const isChecked = event.target.checked
-                                setSelectedFormIds((currentFormIds) =>
-                                  isChecked
-                                    ? [...currentFormIds, formId]
-                                    : currentFormIds.filter((currentId) => currentId !== formId),
-                                )
-                              }}
-                              className="mt-0.5 h-4 w-4 rounded border-gray-300 text-red-600 focus:ring-red-600"
-                            />
-                            <span>{form.name}</span>
-                          </label>
-                        )
-                      })
+                      <>
+                        <label className="flex cursor-pointer items-start gap-2 rounded border-b border-gray-100 px-2 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50">
+                          <input
+                            type="checkbox"
+                            checked={allReportFormsSelected}
+                            onChange={() =>
+                              setSelectedFormIds(
+                                allReportFormsSelected
+                                  ? []
+                                  : reportForms.map((form) => String(form.id)),
+                              )
+                            }
+                            aria-label="Check all report forms"
+                            className="mt-0.5 h-4 w-4 rounded border-gray-300 text-red-600 focus:ring-red-600"
+                          />
+                          <span>Check all</span>
+                        </label>
+                        {reportForms.map((form) => {
+                          const formId = String(form.id)
+                          return (
+                            <label
+                              key={form.id}
+                              className="flex cursor-pointer items-start gap-2 rounded px-2 py-2 text-sm text-gray-700 hover:bg-gray-50"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={selectedFormIds.includes(formId)}
+                                onChange={(event) => {
+                                  const isChecked = event.target.checked
+                                  setSelectedFormIds((currentFormIds) =>
+                                    isChecked
+                                      ? [...currentFormIds, formId]
+                                      : currentFormIds.filter((currentId) => currentId !== formId),
+                                  )
+                                }}
+                                className="mt-0.5 h-4 w-4 rounded border-gray-300 text-red-600 focus:ring-red-600"
+                              />
+                              <span>{form.name}</span>
+                            </label>
+                          )
+                        })}
+                      </>
                     )}
                   </div>
                 </details>

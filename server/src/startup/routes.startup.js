@@ -11,6 +11,7 @@ const { credentialsRouter } = require('../routes/credentials.routes')
 const { statementRouter } = require('../routes/statement.routes')
 const { partsRouter } = require('../routes/parts.routes')
 const { reportRouter } = require('../routes/report.routes')
+const { reportImagesRouter } = require('../routes/report_images.routes')
 const { EncryptString } = require('../utilities/cryptography.util')
 console.log('Encrypted', EncryptString('admin'))
 const initRoutes = (app) => {
@@ -27,6 +28,7 @@ const initRoutes = (app) => {
   app.use('/statement', statementRouter)
   app.use('/parts', partsRouter)
   app.use('/report', reportRouter)
+  app.use('/report-images', reportImagesRouter)
 }
 
 module.exports = { initRoutes }
